@@ -14,6 +14,11 @@ interface Feature {
   // dessous (Pro vs Standard, À vie vs Pro), plutôt que de re-souligner des
   // avantages déjà acquis à un palier inférieur.
   highlighted?: boolean;
+  // Purement visuel : affiche une fonctionnalité d'un forfait supérieur,
+  // barrée avec une croix rouge, pour montrer explicitement ce qu'on
+  // n'a PAS avec ce forfait — ne change jamais l'accès réel donné par
+  // chaque forfait (toujours défini ailleurs, côté Stripe/plans).
+  missing?: boolean;
 }
 
 // Chaque forfait supérieur inclut toujours les fonctionnalités du précédent :
@@ -59,7 +64,12 @@ const PLANS: Array<{
     period: "/mois",
     perDay: "0,40€",
     quota: "Usage illimité",
-    features: STANDARD_FEATURES,
+    features: [
+      ...STANDARD_FEATURES,
+      { text: "Import de PDF", missing: true },
+      { text: "Import de fichier audio", missing: true },
+      { text: "Schémas générés par IA", missing: true },
+    ],
     cta: "Passer à Standard",
   },
   {
@@ -74,6 +84,7 @@ const PLANS: Array<{
       ...STANDARD_FEATURES,
       { text: "Import de PDF", highlighted: true },
       { text: "Import de fichier audio", highlighted: true },
+      { text: "Schémas générés par IA", missing: true },
     ],
     cta: "Passer à Pro",
   },
@@ -287,22 +298,36 @@ export default function PricingPageClient() {
                   <li
                     key={feature.text}
                     className={`flex items-center gap-1.5 rounded-md text-xs sm:text-sm ${
-                      feature.highlighted
-                        ? "highlight-glow -mx-1.5 px-1.5 py-0.5 font-semibold text-[#7dd3fc]"
-                        : "text-[#c3cbdc]"
+                      feature.missing
+                        ? "text-red-400/80 line-through"
+                        : feature.highlighted
+                          ? "highlight-glow -mx-1.5 px-1.5 py-0.5 font-semibold text-[#7dd3fc]"
+                          : "text-[#c3cbdc]"
                     }`}
                   >
-                    <svg
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      className={`h-3 w-3 shrink-0 sm:h-3.5 sm:w-3.5 ${
-                        feature.highlighted ? "text-[#7dd3fc]" : "text-[#38bdf8]"
-                      }`}
-                    >
-                      <path d="M5 13l4 4L19 7" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
+                    {feature.missing ? (
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        className="h-3 w-3 shrink-0 text-red-500 sm:h-3.5 sm:w-3.5"
+                      >
+                        <path d="M6 6l12 12M18 6L6 18" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                    ) : (
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        className={`h-3 w-3 shrink-0 sm:h-3.5 sm:w-3.5 ${
+                          feature.highlighted ? "text-[#7dd3fc]" : "text-[#38bdf8]"
+                        }`}
+                      >
+                        <path d="M5 13l4 4L19 7" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                    )}
                     {feature.text === "Transcription vocale en direct" ? (
                       <strong className="font-black text-white underline decoration-2 underline-offset-2">
                         {feature.text}
