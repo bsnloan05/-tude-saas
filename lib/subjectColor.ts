@@ -1,4 +1,4 @@
-export const NO_SUBJECT_LABEL = "Sans matières";
+export const NO_SUBJECT_LABEL = "Sans matière";
 
 // Couleur stable par matière (même nom = même couleur à chaque chargement),
 // choisie parmi une palette fixe plutôt que générée au hasard.
