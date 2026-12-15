@@ -1,7 +1,6 @@
 "use client";
 
 import { Suspense, useState } from "react";
-import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { createClient as createSupabaseJsClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/client";
@@ -52,20 +51,10 @@ function LoginForm() {
       if (error) {
         setErrorMessage(translateAuthError(error.message));
       } else if (data.user) {
-        // Choix de voix du Podcast IA fait pendant l'onboarding, avant que
-        // le compte n'existe (reporté via localStorage) : appliqué ici,
-        // une seule fois, exactement au moment de la création du compte —
-        // jamais plus tard, pour ne jamais écraser un changement fait
-        // ensuite dans Réglages.
-        const pendingVoice = localStorage.getItem("pendingPodcastVoice");
         await supabase
           .from("profiles")
-          .update({
-            has_password: true,
-            ...(pendingVoice ? { podcast_voice: pendingVoice } : {}),
-          })
+          .update({ has_password: true })
           .eq("id", data.user.id);
-        localStorage.removeItem("pendingPodcastVoice");
 
         if (data.session) {
           // Confirmation par email désactivée : le compte est déjà actif,
@@ -83,7 +72,7 @@ function LoginForm() {
             { is_new_signup: true },
           );
           window.posthog?.capture("signup_completed");
-          router.push("/app");
+          router.push("/onboarding");
           router.refresh();
         } else {
           setInfoMessage("Compte créé. Vérifie ta boîte mail pour confirmer ton adresse.");
@@ -220,12 +209,11 @@ function LoginForm() {
           </>
         ) : mode === "signup" ? (
           <div className="mb-8 text-center">
-            <p className="mb-3 text-4xl">🎉</p>
             <h1 className="mb-2 text-balance text-2xl font-bold text-[#e7ecf5] sm:text-3xl">
-              Ton plan est prêt.
+              Crée ton compte Memoflash.
             </h1>
             <p className="mb-4 text-base text-[#8b97b0]">
-              Crée ton compte pour y accéder, ta première fiche n&apos;est plus très loin.
+              30 secondes, et ta première fiche n&apos;est plus très loin.
             </p>
             <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-4 py-1.5 text-sm font-semibold text-emerald-300">
               ⏱️ Ta fiche de révision, prête en 2 minutes chrono
@@ -349,12 +337,16 @@ function LoginForm() {
           {mode === "signin" ? (
             <>
               Pas encore de compte ?{" "}
-              <Link
-                href="/onboarding"
+              <button
+                onClick={() => {
+                  setMode("signup");
+                  setErrorMessage("");
+                  setInfoMessage("");
+                }}
                 className="font-semibold text-[#38bdf8] transition-transform duration-150 hover:text-[#60c8fb] active:scale-95"
               >
-                Commence le questionnaire
-              </Link>
+                Crée ton compte
+              </button>
             </>
           ) : (
             <>

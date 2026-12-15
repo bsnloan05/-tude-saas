@@ -67,7 +67,7 @@ export default function LandingPage() {
               Se connecter
             </Link>
             <Link
-              href="/onboarding"
+              href="/login?mode=signup"
               className="rounded-full bg-[#2563eb] px-5 py-2 text-sm font-semibold text-white transition-colors transition-transform duration-150 hover:bg-[#1d4ed8] active:scale-95"
             >
               Commencer
@@ -119,7 +119,7 @@ export default function LandingPage() {
 
             <div className="mt-8 flex flex-col items-center gap-2">
               <Link
-                href="/onboarding"
+                href="/login?mode=signup"
                 className="flex h-12 w-52 items-center justify-center rounded-full bg-[#2563eb] text-base font-semibold text-white transition-colors transition-transform duration-150 hover:bg-[#1d4ed8] active:scale-95"
               >
                 Créer ma fiche

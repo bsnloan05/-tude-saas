@@ -67,10 +67,8 @@ export async function GET(request: NextRequest) {
     console.error("Erreur PostHog (callback OAuth):", posthogError);
   }
 
-  // ?newSignup=1 : signal lu côté client (app/app/layout.tsx) pour
-  // appliquer, une seule fois, le choix de voix fait pendant l'onboarding
-  // avant la création du compte (reporté via localStorage) — jamais sur une
-  // simple reconnexion, pour ne jamais écraser un changement fait depuis
-  // dans Réglages.
-  return NextResponse.redirect(`${origin}/app${isNewSignup ? "?newSignup=1" : ""}`);
+  // Un vrai nouveau compte passe d'abord par l'onboarding (3 questions +
+  // démo), comme un inscrit par email — une simple reconnexion va direct à
+  // /app.
+  return NextResponse.redirect(`${origin}${isNewSignup ? "/onboarding" : "/app"}`);
 }

@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { createClient } from "@/lib/supabase/client";
+import FicheContent from "@/components/FicheContent";
 
 type Question = {
   question: string;
@@ -11,10 +13,6 @@ type Question = {
 
 const QUESTIONS: Question[] = [
   {
-    question: "En quelle année es-tu ?",
-    options: ["Lycée", "BTS / BUT", "Prépa", "Licence", "Master", "Doctorat", "Autre"],
-  },
-  {
     question: "Qu'est-ce que tu étudies ?",
     options: [
       "Sciences / Ingénierie",
@@ -22,19 +20,6 @@ const QUESTIONS: Question[] = [
       "Médecine / Santé",
       "Lettres / Sciences humaines",
       "Autre",
-    ],
-  },
-  {
-    question: "Combien d'heures de cours as-tu par semaine ?",
-    options: ["0-10h", "10-20h", "20-30h", "30h+"],
-  },
-  {
-    question: "Comment tu prends tes notes actuellement ?",
-    options: [
-      "Stylo et papier",
-      "Ordinateur",
-      "J'arrive pas vraiment à suivre",
-      "Je révise juste avec les supports du prof",
     ],
   },
   {
@@ -47,10 +32,6 @@ const QUESTIONS: Question[] = [
     ],
   },
   {
-    question: "À quel point tu te sens stressé(e) à l'approche des examens ?",
-    options: ["Pas du tout", "Un peu", "Beaucoup", "Énormément"],
-  },
-  {
     question: "Si tu pouvais gagner du temps sur une seule chose, ce serait quoi ?",
     options: [
       "Réviser plus efficacement",
@@ -61,7 +42,8 @@ const QUESTIONS: Question[] = [
   },
 ];
 
-const GOAL_INDEX = 6;
+const GOAL_INDEX = 2;
+const SUBJECT_INDEX = 0;
 
 const GOAL_PHRASES: Record<string, string> = {
   "Réviser plus efficacement": "réviser plus efficacement",
@@ -70,26 +52,56 @@ const GOAL_PHRASES: Record<string, string> = {
   "Avoir plus de temps libre": "avoir plus de temps libre",
 };
 
-const TOTAL_STEPS = QUESTIONS.length + 5;
+const TOTAL_STEPS = QUESTIONS.length + 1;
 
-// Reproduit le visuel d'un bulletin (capture d'écran envoyée par un
-// client) en vrai HTML plutôt qu'en image : les deux cartes "avant" et
-// "après" sont ainsi garanties strictement identiques (police, taille,
-// alignement), seuls les chiffres changent.
-function MoyenneCard({ eleve, classe }: { eleve: string; classe: string }) {
-  return (
-    <div className="w-full rounded-lg bg-[#ececec] p-5 text-left sm:max-w-sm">
-      <div className="flex items-baseline justify-between gap-3">
-        <span className="text-lg font-bold text-[#1f5c45]">Moyenne générale élève :</span>
-        <span className="shrink-0 text-xl font-bold text-[#1f5c45]">{eleve}</span>
-      </div>
-      <div className="mt-2 flex items-baseline justify-between gap-3">
-        <span className="text-base text-[#4b5563]">Moyenne générale classe :</span>
-        <span className="shrink-0 text-base text-[#4b5563]">{classe}</span>
-      </div>
-    </div>
-  );
-}
+// Un court extrait "à lire comme si c'était ton prof", par matière — et la
+// fiche correspondante, pré-écrite une bonne fois pour toutes (pas générée
+// en direct : zéro appel IA par utilisateur pendant l'onboarding, voir
+// discussion du 2026-12-15). La fiche affichée correspond donc vraiment,
+// mot pour mot, à l'extrait donné à lire, quoi que l'utilisateur dise
+// réellement au micro.
+type DemoKey = "sciences" | "eco" | "medecine" | "lettres" | "autre";
+
+const SUBJECT_TO_DEMO: Record<string, DemoKey> = {
+  "Sciences / Ingénierie": "sciences",
+  "Économie / Gestion / Droit": "eco",
+  "Médecine / Santé": "medecine",
+  "Lettres / Sciences humaines": "lettres",
+  Autre: "autre",
+};
+
+const DEMOS: Record<DemoKey, { excerpt: string; fiche: string }> = {
+  sciences: {
+    excerpt:
+      "Alors aujourd'hui on attaque le premier principe de la thermodynamique. Il faut retenir que l'énergie d'un système isolé se conserve toujours, elle ne se crée pas et ne se perd pas, elle change juste de forme. C'est exactement ce qui explique pourquoi un moteur ne peut jamais avoir un rendement de cent pour cent.",
+    fiche:
+      "## Premier principe de la thermodynamique\n\n- L'**énergie totale** d'un système isolé reste **constante** dans le temps.\n- Elle ne se crée pas et ne se perd pas : elle se **transforme** (chaleur ↔ travail).\n- Conséquence directe : un moteur thermique ne peut jamais atteindre **100% de rendement**.\n\n> L'essentiel : l'énergie se conserve toujours, elle change seulement de forme.",
+  },
+  eco: {
+    excerpt:
+      "Aujourd'hui on parle de l'équilibre entre l'offre et la demande sur un marché. Quand le prix d'un bien augmente, la quantité demandée par les consommateurs baisse, alors que les producteurs sont prêts à en vendre davantage. Le prix d'équilibre, c'est exactement le point où ces deux courbes se croisent.",
+    fiche:
+      "## Offre et demande : le prix d'équilibre\n\n- Quand le **prix augmente** : la demande **baisse**, l'offre **augmente**.\n- Le **prix d'équilibre** correspond au point où quantité offerte = quantité demandée.\n- Toute variation externe (coût de production, mode, pénurie...) déplace une des deux courbes.\n\n> L'essentiel : le marché s'équilibre naturellement au point où l'offre rencontre la demande.",
+  },
+  medecine: {
+    excerpt:
+      "On continue sur le cycle cardiaque. Le cœur fonctionne en deux temps principaux : la systole, où les ventricules se contractent et éjectent le sang vers les artères, et la diastole, où le cœur se relâche et se remplit à nouveau de sang. Ce cycle se répète environ soixante-dix à quatre-vingts fois par minute au repos.",
+    fiche:
+      "## Le cycle cardiaque\n\n- **Systole** : contraction des ventricules → éjection du sang vers les artères.\n- **Diastole** : relâchement du cœur → remplissage en sang.\n- Fréquence au repos : environ **70-80 battements/minute**.\n\n> L'essentiel : le cœur alterne contraction (systole) et relâchement (diastole) en continu.",
+  },
+  lettres: {
+    excerpt:
+      "Aujourd'hui on commence le mouvement romantique du dix-neuvième siècle. Contrairement aux classiques, les auteurs romantiques mettent en avant l'expression des sentiments personnels, la nature, et une certaine révolte contre les règles établies. On pense évidemment à Victor Hugo ou à Lamartine.",
+    fiche:
+      "## Le romantisme (XIXe siècle)\n\n- Mouvement littéraire qui met en avant l'**expression des sentiments** et de l'individu.\n- Forte présence de la **nature** et du **lyrisme personnel**.\n- Rupture avec les règles classiques, parfois une forme de **révolte**.\n- Auteurs clés : **Victor Hugo**, **Lamartine**.\n\n> L'essentiel : le romantisme privilégie l'émotion et l'individu face aux règles classiques.",
+  },
+  autre: {
+    excerpt:
+      "On termine aujourd'hui sur les grandes causes de la révolution industrielle en Europe. Il y a d'abord l'apparition de la machine à vapeur, qui permet de remplacer la force humaine et animale dans les usines. Ensuite, l'exode rural amène une main-d'œuvre importante vers les villes.",
+    fiche:
+      "## Les causes de la révolution industrielle\n\n- Invention de la **machine à vapeur** : remplace la force humaine/animale.\n- **Exode rural** : la main-d'œuvre se déplace vers les villes et les usines.\n- Résultat : forte **explosion de la production** entre 1800 et 1850.\n\n> L'essentiel : la machine à vapeur et l'exode rural ont déclenché l'explosion industrielle du XIXe siècle.",
+  },
+};
 
 function TestimonialStep({
   caption,
@@ -113,26 +125,7 @@ function TestimonialStep({
       </button>
 
       <div className="mx-auto flex max-w-2xl flex-col items-center text-center">
-        <p className="mb-2 text-xs font-semibold tracking-[0.2em] text-[#6b7690] uppercase">
-          Ils sont passés par là
-        </p>
-        <h1 className="mb-8 text-balance text-2xl font-bold text-[#e7ecf5] sm:text-3xl">
-          Avant, après.
-        </h1>
-
-        <div className="mb-6 flex flex-col items-center gap-4 sm:flex-row sm:items-stretch sm:gap-6">
-          <MoyenneCard eleve="12,33" classe="10,44" />
-
-          <span className="flex h-9 w-9 shrink-0 rotate-90 items-center justify-center self-center rounded-full border border-[#3a4568] text-[#e7ecf5] sm:rotate-0">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4">
-              <path d="M5 12h14M13 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </span>
-
-          <MoyenneCard eleve="17,12" classe="13,94" />
-        </div>
-
-        <p className="mb-8 max-w-xl text-sm text-[#8b97b0]">{caption}</p>
+        <p className="mb-8 text-balance text-sm text-[#8b97b0]">{caption}</p>
 
         <button
           onClick={onContinue}
@@ -148,90 +141,117 @@ function TestimonialStep({
   );
 }
 
-function RealisticStep({
-  targetAverage,
-  onBack,
-  onContinue,
-}: {
-  targetAverage: number;
-  onBack: () => void;
-  onContinue: () => void;
-}) {
-  return (
-    <div className="fiche-enter w-full">
-      <button
-        onClick={onBack}
-        className="mb-6 flex items-center gap-1.5 text-sm text-[#8b97b0] transition-colors duration-150 hover:text-[#e7ecf5]"
-      >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4">
-          <path d="M15 18l-6-6 6-6" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-        Question précédente
-      </button>
-
-      <div className="mx-auto flex max-w-2xl flex-col items-center py-12 text-center">
-        <p className="mb-4 text-xs font-semibold tracking-[0.2em] text-[#6b7690] uppercase">Ton cap</p>
-        <h1 className="text-balance text-3xl font-bold text-[#e7ecf5] sm:text-4xl">
-          {targetAverage}/20, c&apos;est tout à fait réaliste.
-        </h1>
-        <p className="mb-10 text-balance text-3xl font-bold text-[#38bdf8] sm:text-4xl">
-          Et Memoflash va t&apos;y aider.
-        </p>
-
-        <button
-          onClick={onContinue}
-          className="inline-flex h-12 items-center justify-center gap-2 rounded-full bg-[#2563eb] px-8 text-base font-semibold text-white transition-colors transition-transform duration-150 hover:bg-[#1d4ed8] active:scale-95"
-        >
-          Continuer
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4">
-            <path d="M5 12h14M13 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </button>
-      </div>
-    </div>
-  );
+// L'API de reconnaissance vocale du navigateur (même usage que /app, voir
+// components/PodcastLive.tsx et app/app/page.tsx) : déclarée localement ici
+// aussi plutôt qu'importée, pour ne pas coupler une page d'onboarding au
+// code de l'espace applicatif.
+interface SpeechRecognitionResultEvent extends Event {
+  resultIndex: number;
+  results: {
+    length: number;
+    [index: number]: {
+      isFinal: boolean;
+      [index: number]: { transcript: string };
+    };
+  };
 }
 
-const VOICES = {
-  Kore: {
-    name: "Nova",
-    tagline: "Posée et claire, chaleureuse et patiente",
-    sample: "/voices/nova.wav",
-  },
-  Charon: {
-    name: "Buzz",
-    tagline: "Pote de révision fun, dynamique et joueur",
-    sample: "/voices/buzz.wav",
-  },
-} as const;
+interface SpeechRecognitionErrorEvent extends Event {
+  error: string;
+}
 
-// Choix de la voix du Podcast IA (voir components/PodcastLive.tsx et
-// Réglages, où ce choix peut aussi être changé plus tard) : un curseur à
-// deux positions, même style que les curseurs de moyenne au-dessus, qui
-// joue un court échantillon réel de la voix à chaque bascule.
-function VoiceStep({
-  voice,
-  onChangeVoice,
+interface SpeechRecognitionInstance extends EventTarget {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  start: () => void;
+  stop: () => void;
+  onresult: ((event: SpeechRecognitionResultEvent) => void) | null;
+  onerror: ((event: SpeechRecognitionErrorEvent) => void) | null;
+  onend: (() => void) | null;
+}
+
+const SILENCE_STOP_MS = 2500;
+
+// Remplace l'ancien questionnaire de personnalité par une démonstration du
+// vrai mécanisme de Memoflash (écoute en direct → fiche), conformément à la
+// SOP 03 ("l'utilisateur charbonne, il s'investit") et à la SOP 12 (coût
+// quasi nul avant paiement : la fiche affichée est pré-écrite, jamais
+// générée en direct, donc zéro jeton consommé par utilisateur ici).
+function DemoStep({
+  subject,
   onBack,
   onContinue,
 }: {
-  voice: keyof typeof VOICES;
-  onChangeVoice: (voice: keyof typeof VOICES) => void;
+  subject: string | undefined;
   onBack: () => void;
   onContinue: () => void;
 }) {
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const isBuzz = voice === "Charon";
-  const current = VOICES[voice];
+  const demoKey = (subject && SUBJECT_TO_DEMO[subject]) || "autre";
+  const demo = DEMOS[demoKey];
 
-  const selectVoice = (next: keyof typeof VOICES) => {
-    onChangeVoice(next);
-    const audio = audioRef.current;
-    if (!audio) return;
-    audio.pause();
-    audio.src = VOICES[next].sample;
-    audio.currentTime = 0;
-    audio.play().catch(() => {});
+  const [phase, setPhase] = useState<"intro" | "listening" | "revealed">("intro");
+  const [transcript, setTranscript] = useState("");
+  const [skippedLiveDemo, setSkippedLiveDemo] = useState(false);
+  const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+  const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const stopListening = () => {
+    if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+    recognitionRef.current?.stop();
+  };
+
+  useEffect(() => {
+    return () => stopListening();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const startListening = () => {
+    const win = window as unknown as {
+      SpeechRecognition?: new () => SpeechRecognitionInstance;
+      webkitSpeechRecognition?: new () => SpeechRecognitionInstance;
+    };
+    const SpeechRecognitionCtor = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!SpeechRecognitionCtor) {
+      setSkippedLiveDemo(true);
+      setPhase("revealed");
+      return;
+    }
+
+    const recognition = new SpeechRecognitionCtor();
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.lang = "fr-FR";
+
+    const resetSilenceTimer = () => {
+      if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = setTimeout(() => recognition.stop(), SILENCE_STOP_MS);
+    };
+
+    recognition.onresult = (event) => {
+      let fullTranscript = "";
+      for (let i = 0; i < event.results.length; i++) {
+        fullTranscript += event.results[i][0].transcript;
+      }
+      setTranscript(fullTranscript);
+      resetSilenceTimer();
+    };
+    recognition.onerror = () => {
+      setSkippedLiveDemo(true);
+      setPhase("revealed");
+    };
+    recognition.onend = () => setPhase("revealed");
+
+    recognitionRef.current = recognition;
+    setPhase("listening");
+    setTranscript("");
+    try {
+      recognition.start();
+      resetSilenceTimer();
+    } catch {
+      setSkippedLiveDemo(true);
+      setPhase("revealed");
+    }
   };
 
   return (
@@ -247,55 +267,89 @@ function VoiceStep({
       </button>
 
       <div className="mx-auto flex max-w-2xl flex-col items-center text-center">
-        <p className="mb-2 text-xs font-semibold tracking-[0.2em] text-[#6b7690] uppercase">
-          Ton tuteur
-        </p>
-        <h1 className="mb-8 text-balance text-2xl font-bold text-[#e7ecf5] sm:text-3xl">
-          Choisis le style de ton tuteur
-        </h1>
+        {phase === "intro" && (
+          <>
+            <p className="mb-2 text-xs font-semibold tracking-[0.2em] text-[#6b7690] uppercase">
+              Essaie Memoflash
+            </p>
+            <h1 className="mb-6 text-balance text-2xl font-bold text-[#e7ecf5] sm:text-3xl">
+              Lis ce texte à voix haute, comme si c&apos;était ton prof qui parlait
+            </h1>
+            <div className="mb-8 rounded-lg border border-[#232d45] bg-[#141b2e] p-6 text-left">
+              <p className="text-base leading-relaxed text-[#c3cbdc]">{demo.excerpt}</p>
+            </div>
+            <button
+              onClick={startListening}
+              className="inline-flex h-12 items-center justify-center gap-2 rounded-full bg-[#2563eb] px-8 text-base font-semibold text-white transition-colors transition-transform duration-150 hover:bg-[#1d4ed8] active:scale-95"
+            >
+              🎙️ Je lis à voix haute
+            </button>
+            <button
+              onClick={() => {
+                setSkippedLiveDemo(true);
+                setPhase("revealed");
+              }}
+              className="mt-4 text-sm text-[#8b97b0] transition-colors duration-150 hover:text-[#e7ecf5]"
+            >
+              Pas maintenant, montre-moi un exemple
+            </button>
+          </>
+        )}
 
-        <div
-          key={voice}
-          className="badge-pop flex h-24 w-24 items-center justify-center rounded-full bg-gradient-to-br from-[#2563eb] to-[#38bdf8] text-3xl font-bold text-white shadow-[0_8px_30px_rgba(37,99,235,0.4)]"
-        >
-          {current.name[0]}
-        </div>
-        <p className="mt-5 text-xl font-bold text-[#e7ecf5]">{current.name}</p>
-        <p className="mt-1 text-sm text-[#8b97b0]">{current.tagline}</p>
+        {phase === "listening" && (
+          <>
+            <p className="mb-2 text-xs font-semibold tracking-[0.2em] text-[#6b7690] uppercase">
+              Memoflash t&apos;écoute
+            </p>
+            <h1 className="mb-6 text-balance text-2xl font-bold text-[#e7ecf5] sm:text-3xl">
+              Continue à parler...
+            </h1>
+            <div className="mb-8 min-h-32 w-full rounded-lg border border-[#2563eb]/50 bg-[#141b2e] p-6 text-left">
+              <p className="text-base leading-relaxed text-[#c3cbdc]">
+                {transcript || (
+                  <span className="text-[#6b7690]">La transcription apparaît ici en direct...</span>
+                )}
+              </p>
+            </div>
+            <button
+              onClick={stopListening}
+              className="inline-flex h-12 items-center justify-center gap-2 rounded-full bg-[#2563eb] px-8 text-base font-semibold text-white transition-colors transition-transform duration-150 hover:bg-[#1d4ed8] active:scale-95"
+            >
+              J&apos;ai fini
+            </button>
+          </>
+        )}
 
-        <div className="mt-8 w-full max-w-xs">
-          <input
-            type="range"
-            min={0}
-            max={1}
-            step={1}
-            value={isBuzz ? 1 : 0}
-            onChange={(e) => selectVoice(e.target.value === "1" ? "Charon" : "Kore")}
-            className="slider-thumb-lg h-3 w-full"
-            style={
-              {
-                "--thumb-color": "#38bdf8",
-                "--range-progress": isBuzz ? "100%" : "0%",
-              } as React.CSSProperties
-            }
-          />
-          <div className="mt-2 flex items-center justify-between text-xs font-semibold text-[#8b97b0]">
-            <span>Nova</span>
-            <span>Buzz</span>
-          </div>
-        </div>
-        <p className="mt-4 text-xs text-[#6b7690]">Glisse pour écouter chaque voix</p>
-        <audio ref={audioRef} className="hidden" />
-
-        <button
-          onClick={onContinue}
-          className="mt-10 inline-flex h-12 items-center justify-center gap-2 rounded-full bg-[#2563eb] px-8 text-base font-semibold text-white transition-colors transition-transform duration-150 hover:bg-[#1d4ed8] active:scale-95"
-        >
-          Continuer
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4">
-            <path d="M5 12h14M13 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </button>
+        {phase === "revealed" && (
+          <>
+            <p className="mb-2 text-xs font-semibold tracking-[0.2em] text-[#6b7690] uppercase">
+              {skippedLiveDemo ? "Exemple" : "Et voilà"}
+            </p>
+            <h1 className="mb-6 text-balance text-2xl font-bold text-[#e7ecf5] sm:text-3xl">
+              {skippedLiveDemo
+                ? "Voici le type de fiche que Memoflash te génère"
+                : "C'est exactement comme ça que Memoflash capte un cours en direct"}
+            </h1>
+            {!skippedLiveDemo && (
+              <p className="mb-6 max-w-xl text-sm text-[#8b97b0]">
+                Et voici maintenant un exemple du type de fiche que tu peux obtenir, une fois ton vrai cours
+                écouté en entier :
+              </p>
+            )}
+            <div className="mb-8 w-full rounded-lg border border-[#232d45] bg-[#141b2e] p-6 text-left">
+              <FicheContent notes={demo.fiche} highlightMode={false} />
+            </div>
+            <button
+              onClick={onContinue}
+              className="inline-flex h-12 items-center justify-center gap-2 rounded-full bg-[#2563eb] px-8 text-base font-semibold text-white transition-colors transition-transform duration-150 hover:bg-[#1d4ed8] active:scale-95"
+            >
+              Continuer
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4">
+                <path d="M5 12h14M13 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+          </>
+        )}
       </div>
     </div>
   );
@@ -303,7 +357,7 @@ function VoiceStep({
 
 // Faux chargement (comme chez Pimzi) : ne reflète aucun vrai calcul, juste
 // une séquence animée qui donne l'impression que Memoflash prépare un plan
-// sur mesure avant de renvoyer vers la création de compte.
+// sur mesure avant de renvoyer vers l'espace applicatif.
 function LoadingStep({ items, onDone }: { items: string[]; onDone: () => void }) {
   const [doneCount, setDoneCount] = useState(0);
 
@@ -326,7 +380,7 @@ function LoadingStep({ items, onDone }: { items: string[]; onDone: () => void })
     <div className="fiche-enter w-full">
       <div className="mx-auto flex max-w-xl flex-col items-center py-16 text-center">
         <h1 className="mb-8 text-balance text-2xl font-bold text-[#e7ecf5] sm:text-3xl">
-          Memoflash prépare ton plan<span className="text-[#38bdf8]">...</span>
+          Memoflash prépare ton espace<span className="text-[#38bdf8]">...</span>
         </h1>
 
         <div className="mb-6 flex w-full flex-col gap-3">
@@ -385,126 +439,47 @@ function LoadingStep({ items, onDone }: { items: string[]; onDone: () => void })
   );
 }
 
-function getAverageBadge(target: number): string {
-  if (target >= 18) return "Excellent";
-  if (target >= 16) return "Très bien";
-  if (target >= 14) return "Bien";
-  if (target >= 12) return "Assez bien";
-  return "Passable";
-}
-
-// Évalue l'ampleur de l'écart entre la moyenne actuelle et la moyenne
-// visée, pour donner un retour immédiat ("c'est jouable" vs "ça va
-// demander du travail") plutôt que de laisser l'utilisateur deviner si
-// son objectif est raisonnable. 5 paliers, avec un titre + une
-// description qui changent, et une petite barre à 5 segments pour
-// visualiser où on se situe (même logique qu'un indicateur de "niveau
-// d'ambition" classique sur ce genre de slider).
-const EFFORT_TIERS: Array<{ label: string; title: string; description: string; color: string }> = [
-  {
-    label: "Faisable",
-    title: "Un objectif atteignable",
-    description: "Un peu de travail régulier et ça passe.",
-    color: "#34d399",
-  },
-  {
-    label: "Jouable",
-    title: "Ça demande un peu de rigueur",
-    description: "Avec de la régularité, c'est largement atteignable.",
-    color: "#a3e635",
-  },
-  {
-    label: "Il faut bosser",
-    title: "Un vrai travail de fond",
-    description: "Il va falloir s'y mettre sérieusement, mais c'est possible.",
-    color: "#fbbf24",
-  },
-  {
-    label: "Ambitieux",
-    title: "Un objectif ambitieux",
-    description: "Ça va demander un gros effort et beaucoup de régularité.",
-    color: "#fb923c",
-  },
-  {
-    label: "Très ambitieux",
-    title: "Un objectif très exigeant",
-    description: "Faisable avec une vraie discipline, mais ne te mets pas la pression.",
-    color: "#f87171",
-  },
-];
-
-function getEffortTierIndex(delta: number): number {
-  if (delta <= 2) return 0;
-  if (delta <= 4) return 1;
-  if (delta <= 6) return 2;
-  if (delta <= 8) return 3;
-  return 4;
-}
-
 export default function OnboardingPage() {
   const router = useRouter();
-  const [showCurrentAverageStep, setShowCurrentAverageStep] = useState(true);
-  const [showTargetAverageStep, setShowTargetAverageStep] = useState(false);
-  const [currentAverage, setCurrentAverage] = useState(11);
-  const [targetAverage, setTargetAverage] = useState(14);
+  const [checkingAuth, setCheckingAuth] = useState(true);
   const [step, setStep] = useState(0);
   const [answers, setAnswers] = useState<string[]>([]);
   const [selectedOption, setSelectedOption] = useState<string | null>(null);
   const [showGoalTestimonial, setShowGoalTestimonial] = useState(false);
-  const [showVoiceStep, setShowVoiceStep] = useState(false);
-  const [showRealisticStep, setShowRealisticStep] = useState(false);
-  const [podcastVoice, setPodcastVoice] = useState<keyof typeof VOICES>("Kore");
+  const [showDemoStep, setShowDemoStep] = useState(false);
 
-  const isDone =
-    !showCurrentAverageStep &&
-    !showTargetAverageStep &&
-    !showGoalTestimonial &&
-    !showVoiceStep &&
-    !showRealisticStep &&
-    step >= QUESTIONS.length;
+  // Le sign-up a maintenant lieu AVANT l'onboarding (voir app/login/page.tsx
+  // et app/page.tsx) : cette page suppose un compte déjà créé. Si quelqu'un
+  // y arrive sans session (lien direct, retour arrière...), on le renvoie
+  // créer son compte d'abord plutôt que de dérouler un onboarding orphelin.
+  useEffect(() => {
+    const supabase = createClient();
+    supabase.auth.getUser().then(({ data: { user } }) => {
+      if (!user) {
+        router.replace("/login?mode=signup");
+        return;
+      }
+      setCheckingAuth(false);
+    });
+  }, [router]);
+
+  const isDone = !showGoalTestimonial && !showDemoStep && step >= QUESTIONS.length;
   const goal = answers[GOAL_INDEX];
-  const averageDelta = targetAverage - currentAverage;
-  const effortTier = EFFORT_TIERS[getEffortTierIndex(averageDelta)];
+  const subject = answers[SUBJECT_INDEX];
 
-  // Numéro affiché (1-indexé) : les deux étapes moyenne (actuelle, puis
-  // visée), puis les questions, avec un témoignage après "gagner du temps
-  // sur une seule chose", le choix de la voix du tuteur juste après, et
-  // l'écran "c'est réaliste" juste avant le bilan.
-  const stepNumber = showCurrentAverageStep
-    ? 1
-    : showTargetAverageStep
-      ? 2
-      : showGoalTestimonial
-        ? QUESTIONS.length + 3
-        : showVoiceStep
-          ? QUESTIONS.length + 4
-          : showRealisticStep
-            ? QUESTIONS.length + 5
-            : step + 3;
+  const stepNumber = showDemoStep ? QUESTIONS.length + 1 : step + 1;
 
-  // Suit la progression dans le questionnaire via le numéro d'étape affiché
-  // plutôt que chaque branche individuellement : ça capture tous les
-  // chemins possibles (témoignages, écran "c'est réaliste", etc.) sans
-  // avoir à instrumenter chaque handler un par un.
   useEffect(() => {
     window.posthog?.capture("onboarding_started");
   }, []);
 
   const lastTrackedStepRef = useRef(0);
   useEffect(() => {
+    if (checkingAuth) return;
     if (stepNumber === lastTrackedStepRef.current) return;
     lastTrackedStepRef.current = stepNumber;
     window.posthog?.capture("onboarding_step_reached", { step: stepNumber, total: TOTAL_STEPS });
-  }, [stepNumber]);
-
-  const handleCurrentAverageChange = (value: number) => {
-    setCurrentAverage(value);
-    if (value > targetAverage) setTargetAverage(value);
-  };
-
-  const handleTargetAverageChange = (value: number) => {
-    setTargetAverage(Math.max(value, currentAverage));
-  };
+  }, [stepNumber, checkingAuth]);
 
   const selectOption = (option: string) => {
     // Un court flash visuel (case cochée) avant de passer à la question
@@ -522,6 +497,8 @@ export default function OnboardingPage() {
       if (wasGoalStep) setShowGoalTestimonial(true);
     }, 220);
   };
+
+  if (checkingAuth) return null;
 
   return (
     <div className="relative isolate min-h-screen overflow-hidden bg-[#070a12]">
@@ -547,13 +524,13 @@ export default function OnboardingPage() {
               </span>
             )}
             <Link
-              href="/"
+              href="/app"
               className="flex items-center gap-1.5 text-sm font-medium text-[#8b97b0] transition-colors duration-150 hover:text-[#e7ecf5]"
             >
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4">
                 <path d="M15 18l-6-6 6-6" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
-              Retour à l&apos;accueil
+              Passer pour l&apos;instant
             </Link>
           </div>
         </header>
@@ -571,235 +548,86 @@ export default function OnboardingPage() {
           </div>
         )}
 
-        {showCurrentAverageStep ? (
-        <div className="fiche-enter w-full max-w-4xl">
-          <p className="mb-2 text-xs font-semibold tracking-[0.2em] text-[#6b7690] uppercase">
-            Ton objectif
-          </p>
-          <h1 className="mb-2 text-balance text-3xl font-bold text-[#e7ecf5] sm:text-4xl">
-            Quelle est ta moyenne actuelle ?
-          </h1>
-          <p className="mb-6 text-base text-[#8b97b0]">
-            On commence par où tu en es.
-          </p>
-
-          <div className="mb-6 rounded-lg border border-[#232d45] bg-[#141b2e] p-6 sm:p-8">
-            <p className="mb-6 text-center text-5xl font-bold text-[#e7ecf5] sm:text-6xl">{currentAverage}</p>
-
-            <div>
-              <label className="mb-2 flex items-center justify-between text-sm font-semibold text-[#8b97b0]">
-                <span>Ta moyenne actuelle</span>
-                <span>{currentAverage}/20</span>
-              </label>
-              <input
-                type="range"
-                min={0}
-                max={20}
-                step={0.5}
-                value={currentAverage}
-                onChange={(e) => handleCurrentAverageChange(parseFloat(e.target.value))}
-                className="slider-thumb-lg h-3 w-full"
-                style={
-                  {
-                    "--thumb-color": "#2563eb",
-                    "--range-progress": `${(currentAverage / 20) * 100}%`,
-                  } as React.CSSProperties
-                }
-              />
-            </div>
-          </div>
-
-          <button
-            onClick={() => {
-              setShowCurrentAverageStep(false);
-              setShowTargetAverageStep(true);
+        {showGoalTestimonial ? (
+          <TestimonialStep
+            caption="Encore un témoignage d'une étudiante qui utilise déjà Memoflash. C'est le genre de résultat que tu peux viser."
+            onBack={() => {
+              setStep(GOAL_INDEX);
+              setShowGoalTestimonial(false);
             }}
-            className="flex h-12 w-full items-center justify-center rounded-full bg-[#2563eb] text-base font-semibold text-white transition-colors transition-transform duration-150 hover:bg-[#1d4ed8] active:scale-95"
-          >
-            Continuer
-          </button>
-        </div>
-      ) : showTargetAverageStep ? (
-        <div className="fiche-enter w-full max-w-4xl">
-          <button
-            onClick={() => {
-              setShowTargetAverageStep(false);
-              setShowCurrentAverageStep(true);
+            onContinue={() => {
+              setShowGoalTestimonial(false);
+              setShowDemoStep(true);
             }}
-            className="mb-6 flex items-center gap-1.5 text-sm text-[#8b97b0] transition-colors duration-150 hover:text-[#e7ecf5]"
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4">
-              <path d="M15 18l-6-6 6-6" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-            Question précédente
-          </button>
-
-          <p className="mb-2 text-xs font-semibold tracking-[0.2em] text-[#6b7690] uppercase">
-            Ton objectif
-          </p>
-          <h1 className="mb-2 text-balance text-3xl font-bold text-[#e7ecf5] sm:text-4xl">
-            Quelle moyenne vises-tu ?
-          </h1>
-          <p className="mb-6 text-base text-[#8b97b0]">
-            Tu es actuellement à {currentAverage}/20. Et où tu veux aller ?
-          </p>
-
-          <div className="mb-6 rounded-lg border border-[#232d45] bg-[#141b2e] p-6 sm:p-8">
-            <p className="mb-6 text-center text-5xl font-bold text-[#38bdf8] sm:text-6xl">
-              {targetAverage}
-            </p>
-
-            <div>
-              <label className="mb-2 flex items-center justify-between text-sm font-semibold text-[#38bdf8]">
-                <span>Ta moyenne visée</span>
-                <span>{targetAverage}/20</span>
-              </label>
-              <input
-                type="range"
-                min={currentAverage}
-                max={20}
-                step={0.5}
-                value={targetAverage}
-                onChange={(e) => handleTargetAverageChange(parseFloat(e.target.value))}
-                className="slider-thumb-lg h-3 w-full"
-                style={
-                  {
-                    "--thumb-color": "#38bdf8",
-                    "--range-progress": `${
-                      currentAverage >= 20
-                        ? 100
-                        : ((targetAverage - currentAverage) / (20 - currentAverage)) * 100
-                    }%`,
-                  } as React.CSSProperties
-                }
-              />
-            </div>
-
-            <div className="mt-4 flex items-center gap-1.5">
-              {EFFORT_TIERS.map((tier, index) => (
-                <div
-                  key={tier.label}
-                  className="h-1.5 flex-1 rounded-full transition-colors duration-300"
-                  style={{
-                    backgroundColor:
-                      index <= getEffortTierIndex(averageDelta) ? tier.color : "#232d45",
-                  }}
-                />
-              ))}
-            </div>
-
-            <div key={effortTier.label} className="badge-pop mt-5 text-center">
-              <p className="text-base font-semibold text-[#e7ecf5]">{effortTier.title}</p>
-              <p className="mt-1 text-sm text-[#8b97b0]">{effortTier.description}</p>
-            </div>
-          </div>
-
-          <button
-            onClick={() => setShowTargetAverageStep(false)}
-            className="flex h-12 w-full items-center justify-center rounded-full bg-[#2563eb] text-base font-semibold text-white transition-colors transition-transform duration-150 hover:bg-[#1d4ed8] active:scale-95"
-          >
-            Continuer
-          </button>
-        </div>
-      ) : showGoalTestimonial ? (
-        <TestimonialStep
-          caption="Encore un témoignage d'une étudiante qui utilise déjà Memoflash. C'est le genre de résultat que tu peux viser."
-          onBack={() => {
-            setStep(GOAL_INDEX);
-            setShowGoalTestimonial(false);
-          }}
-          onContinue={() => {
-            setShowGoalTestimonial(false);
-            setShowVoiceStep(true);
-          }}
-        />
-      ) : showVoiceStep ? (
-        <VoiceStep
-          voice={podcastVoice}
-          onChangeVoice={setPodcastVoice}
-          onBack={() => {
-            setShowGoalTestimonial(true);
-            setShowVoiceStep(false);
-          }}
-          onContinue={() => {
-            // Reporté via localStorage : le compte n'existe pas encore à ce
-            // stade de l'onboarding (la création de compte vient après),
-            // donc impossible d'écrire directement dans profiles ici. Voir
-            // app/app/layout.tsx pour l'application une fois le compte créé.
-            localStorage.setItem("pendingPodcastVoice", podcastVoice);
-            setShowVoiceStep(false);
-            setShowRealisticStep(true);
-          }}
-        />
-      ) : showRealisticStep ? (
-        <RealisticStep
-          targetAverage={targetAverage}
-          onBack={() => {
-            setShowVoiceStep(true);
-            setShowRealisticStep(false);
-          }}
-          onContinue={() => setShowRealisticStep(false)}
-        />
-      ) : !isDone ? (
-        <div key={step} className="fiche-enter w-full max-w-4xl">
-          {step > 0 && (
-            <button
-              onClick={() => setStep((current) => current - 1)}
-              className="mb-6 flex items-center gap-1.5 text-sm text-[#8b97b0] transition-colors duration-150 hover:text-[#e7ecf5]"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4">
-                <path d="M15 18l-6-6 6-6" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-              Question précédente
-            </button>
-          )}
-          <h1 className="mb-6 text-balance text-2xl font-bold text-[#e7ecf5]">
-            {QUESTIONS[step].question}
-          </h1>
-          <div className="flex flex-col gap-3">
-            {QUESTIONS[step].options.map((option) => {
-              const isSelected = selectedOption === option;
-              return (
-                <button
-                  key={option}
-                  onClick={() => selectOption(option)}
-                  disabled={selectedOption !== null}
-                  className={`flex items-center gap-4 rounded-xl border px-6 py-5 text-left text-base font-semibold text-[#e7ecf5] transition-colors transition-transform duration-150 active:scale-[0.98] disabled:cursor-default ${
-                    isSelected
-                      ? "border-[#2563eb] bg-[#1b2440]"
-                      : "border-[#232d45] bg-[#141b2e] hover:border-[#2563eb] hover:bg-[#1b2440]"
-                  }`}
-                >
-                  <span
-                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md border-2 transition-colors duration-150 ${
-                      isSelected ? "border-[#2563eb] bg-[#2563eb]" : "border-[#3a4568]"
+          />
+        ) : showDemoStep ? (
+          <DemoStep
+            subject={subject}
+            onBack={() => {
+              setShowDemoStep(false);
+              setShowGoalTestimonial(true);
+            }}
+            onContinue={() => setShowDemoStep(false)}
+          />
+        ) : !isDone ? (
+          <div key={step} className="fiche-enter w-full max-w-4xl">
+            {step > 0 && (
+              <button
+                onClick={() => setStep((current) => current - 1)}
+                className="mb-6 flex items-center gap-1.5 text-sm text-[#8b97b0] transition-colors duration-150 hover:text-[#e7ecf5]"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4">
+                  <path d="M15 18l-6-6 6-6" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+                Question précédente
+              </button>
+            )}
+            <h1 className="mb-6 text-balance text-2xl font-bold text-[#e7ecf5]">
+              {QUESTIONS[step].question}
+            </h1>
+            <div className="flex flex-col gap-3">
+              {QUESTIONS[step].options.map((option) => {
+                const isSelected = selectedOption === option;
+                return (
+                  <button
+                    key={option}
+                    onClick={() => selectOption(option)}
+                    disabled={selectedOption !== null}
+                    className={`flex items-center gap-4 rounded-xl border px-6 py-5 text-left text-base font-semibold text-[#e7ecf5] transition-colors transition-transform duration-150 active:scale-[0.98] disabled:cursor-default ${
+                      isSelected
+                        ? "border-[#2563eb] bg-[#1b2440]"
+                        : "border-[#232d45] bg-[#141b2e] hover:border-[#2563eb] hover:bg-[#1b2440]"
                     }`}
                   >
-                    {isSelected && (
-                      <svg viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="3" className="h-3.5 w-3.5">
-                        <path d="M5 13l4 4L19 7" strokeLinecap="round" strokeLinejoin="round" />
-                      </svg>
-                    )}
-                  </span>
-                  <span>{option}</span>
-                </button>
-              );
-            })}
+                    <span
+                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md border-2 transition-colors duration-150 ${
+                        isSelected ? "border-[#2563eb] bg-[#2563eb]" : "border-[#3a4568]"
+                      }`}
+                    >
+                      {isSelected && (
+                        <svg viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="3" className="h-3.5 w-3.5">
+                          <path d="M5 13l4 4L19 7" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
+                      )}
+                    </span>
+                    <span>{option}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </div>
-      ) : (
-        <LoadingStep
-          items={[
-            "Analyse de tes réponses...",
-            `Objectif repéré : ${GOAL_PHRASES[goal] ?? "gagner du temps sur tes études"}...`,
-            `Moyenne visée calibrée : ${targetAverage}/20 (${getAverageBadge(targetAverage)})...`,
-            "Préparation de ton espace Memoflash...",
-          ]}
-          onDone={() => {
-            window.posthog?.capture("onboarding_completed", { goal, target_average: targetAverage });
-            router.push("/login?mode=signup");
-          }}
-        />
+        ) : (
+          <LoadingStep
+            items={[
+              "Analyse de tes réponses...",
+              `Objectif repéré : ${GOAL_PHRASES[goal] ?? "gagner du temps sur tes études"}...`,
+              "Préparation de ton espace Memoflash...",
+            ]}
+            onDone={() => {
+              window.posthog?.capture("onboarding_completed", { goal });
+              router.push("/app");
+            }}
+          />
         )}
       </div>
     </div>
