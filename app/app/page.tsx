@@ -458,17 +458,46 @@ export default function Home() {
     // Si une session d'enregistrement a été sauvegardée automatiquement mais
     // n'a jamais été finalisée (onglet fermé, crash, coupure de courant...),
     // on propose de la récupérer plutôt que de perdre tout le cours.
+    let foundLocal = false;
     try {
       const raw = window.localStorage.getItem(BACKUP_STORAGE_KEY);
-      if (!raw) return;
-      const backup = JSON.parse(raw) as RecordingBackup;
-      const isFresh =
-        backup?.transcript?.trim() &&
-        Date.now() - backup.savedAt < BACKUP_MAX_AGE_MS;
-      if (isFresh) queueMicrotask(() => setRecoveredSession(backup));
-      else window.localStorage.removeItem(BACKUP_STORAGE_KEY);
+      if (raw) {
+        const backup = JSON.parse(raw) as RecordingBackup;
+        const isFresh =
+          backup?.transcript?.trim() &&
+          Date.now() - backup.savedAt < BACKUP_MAX_AGE_MS;
+        if (isFresh) {
+          foundLocal = true;
+          queueMicrotask(() => setRecoveredSession(backup));
+        } else {
+          window.localStorage.removeItem(BACKUP_STORAGE_KEY);
+        }
+      }
     } catch {
       window.localStorage.removeItem(BACKUP_STORAGE_KEY);
+    }
+
+    // Filet de sécurité serveur (voir api/recording/pending-transcript) : ne
+    // concerne que les tentatives de génération ayant déjà échoué une fois
+    // après paiement — contrairement à la sauvegarde locale, elle ne périme
+    // jamais et marche depuis n'importe quel appareil.
+    if (!foundLocal) {
+      fetch("/api/recording/pending-transcript")
+        .then((response) => (response.ok ? response.json() : null))
+        .then((data) => {
+          const pending = data?.pending;
+          if (pending?.transcript?.trim()) {
+            const savedAt = Date.now();
+            queueMicrotask(() =>
+              setRecoveredSession({
+                transcript: pending.transcript,
+                startedAt: savedAt - (pending.duration_seconds ?? 0) * 1000,
+                savedAt,
+              }),
+            );
+          }
+        })
+        .catch(() => {});
     }
   }, []);
 
@@ -743,6 +772,17 @@ export default function Home() {
     setStatus("generating");
     setChunkProgress("");
     setIsQuotaError(false);
+
+    // Filet de sécurité : sauvegarde côté serveur avant même de tenter la
+    // génération, pour survivre à un échec Groq + fermeture d'onglet
+    // au-delà des 12h de la sauvegarde locale au navigateur. Best-effort :
+    // une erreur ici ne doit jamais empêcher la génération elle-même.
+    fetch("/api/recording/pending-transcript", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ transcript, durationSeconds }),
+    }).catch(() => {});
+
     try {
       const response = await fetch("/api/generate-notes", {
         method: "POST",
@@ -770,6 +810,7 @@ export default function Home() {
       setStatus("done");
       window.posthog?.capture("fiche_generated", { source: "transcription" });
       window.localStorage.removeItem(BACKUP_STORAGE_KEY);
+      fetch("/api/recording/pending-transcript", { method: "DELETE" }).catch(() => {});
       fetchUsage();
     } catch (error) {
       setStatus("error");
@@ -1206,6 +1247,7 @@ export default function Home() {
                 onClick={() => {
                   setRecoveredSession(null);
                   window.localStorage.removeItem(BACKUP_STORAGE_KEY);
+                  fetch("/api/recording/pending-transcript", { method: "DELETE" }).catch(() => {});
                 }}
                 className="rounded-full border border-[#2a3552] px-4 py-1.5 text-sm font-medium text-[#c3cbdc] transition-colors transition-transform duration-150 hover:bg-[#1b2440] active:scale-95"
               >
