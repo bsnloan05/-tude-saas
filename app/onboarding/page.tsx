@@ -237,8 +237,15 @@ function DemoStep({
             <h1 className="mb-6 text-balance text-2xl font-bold text-[#e7ecf5] sm:text-3xl">
               Lis ce texte à voix haute, comme si c&apos;était ton prof qui parlait
             </h1>
-            <div className="mb-8 rounded-lg border border-[#232d45] bg-[#141b2e] p-6 text-left">
-              <p className="text-base leading-relaxed text-[#c3cbdc]">{demo.excerpt}</p>
+            <div className="relative mb-8 w-full rounded-xl border-l-4 border-[#2563eb] bg-gradient-to-br from-[#141b2e] to-[#171f36] p-6 pt-8 text-left shadow-[0_8px_24px_rgba(0,0,0,0.25)]">
+              <svg
+                viewBox="0 0 24 24"
+                fill="currentColor"
+                className="absolute top-3 left-5 h-6 w-6 text-[#2563eb]/40"
+              >
+                <path d="M7.17 6A5.17 5.17 0 002 11.17V18h6.83v-6.83H4.5a2.67 2.67 0 012.67-2.67V6zm9 0A5.17 5.17 0 0011 11.17V18h6.83v-6.83H13.5a2.67 2.67 0 012.67-2.67V6z" />
+              </svg>
+              <p className="text-lg leading-relaxed text-[#c3cbdc] italic">{demo.excerpt}</p>
             </div>
             <button
               onClick={startListening}
@@ -266,10 +273,19 @@ function DemoStep({
             <h1 className="mb-6 text-balance text-2xl font-bold text-[#e7ecf5] sm:text-3xl">
               Continue à parler...
             </h1>
-            <div className="mb-8 min-h-32 w-full rounded-lg border border-[#2563eb]/50 bg-[#141b2e] p-6 text-left">
-              <p className="text-base leading-relaxed text-[#c3cbdc]">
+            <div className="relative mb-8 min-h-32 w-full rounded-xl border border-[#2563eb]/40 bg-gradient-to-br from-[#141b2e] to-[#171f36] p-6 pt-8 text-left shadow-[0_8px_24px_rgba(37,99,235,0.15)]">
+              <span className="absolute top-4 left-5 flex items-center gap-1.5">
+                <span className="relative flex h-2 w-2">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-red-500 opacity-75" />
+                  <span className="relative inline-flex h-2 w-2 rounded-full bg-red-500" />
+                </span>
+                <span className="text-[10px] font-semibold tracking-[0.15em] text-red-400 uppercase">
+                  En direct
+                </span>
+              </span>
+              <p className="text-lg leading-relaxed text-[#c3cbdc]">
                 {transcript || (
-                  <span className="text-[#6b7690]">La transcription apparaît ici en direct...</span>
+                  <span className="text-[#6b7690] italic">La transcription apparaît ici en direct...</span>
                 )}
               </p>
             </div>
@@ -298,7 +314,7 @@ function DemoStep({
                 écouté en entier :
               </p>
             )}
-            <div className="mb-8 w-full rounded-lg border border-[#232d45] bg-[#141b2e] p-6 text-left">
+            <div className="mb-8 w-full rounded-xl border border-[#232d45] bg-gradient-to-br from-[#141b2e] to-[#171f36] p-6 text-left shadow-[0_8px_24px_rgba(0,0,0,0.25)]">
               <FicheContent notes={demo.fiche} highlightMode={false} />
             </div>
             <button
