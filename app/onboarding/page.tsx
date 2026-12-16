@@ -103,44 +103,6 @@ const DEMOS: Record<DemoKey, { excerpt: string; fiche: string }> = {
   },
 };
 
-function TestimonialStep({
-  caption,
-  onBack,
-  onContinue,
-}: {
-  caption: string;
-  onBack: () => void;
-  onContinue: () => void;
-}) {
-  return (
-    <div className="fiche-enter w-full">
-      <button
-        onClick={onBack}
-        className="mb-6 flex items-center gap-1.5 text-sm text-[#8b97b0] transition-colors duration-150 hover:text-[#e7ecf5]"
-      >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4">
-          <path d="M15 18l-6-6 6-6" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-        Question précédente
-      </button>
-
-      <div className="mx-auto flex max-w-2xl flex-col items-center text-center">
-        <p className="mb-8 text-balance text-sm text-[#8b97b0]">{caption}</p>
-
-        <button
-          onClick={onContinue}
-          className="inline-flex h-12 items-center justify-center gap-2 rounded-full bg-[#2563eb] px-8 text-base font-semibold text-white transition-colors transition-transform duration-150 hover:bg-[#1d4ed8] active:scale-95"
-        >
-          Continuer
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4">
-            <path d="M5 12h14M13 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </button>
-      </div>
-    </div>
-  );
-}
-
 // L'API de reconnaissance vocale du navigateur (même usage que /app, voir
 // components/PodcastLive.tsx et app/app/page.tsx) : déclarée localement ici
 // aussi plutôt qu'importée, pour ne pas coupler une page d'onboarding au
@@ -445,7 +407,6 @@ export default function OnboardingPage() {
   const [step, setStep] = useState(0);
   const [answers, setAnswers] = useState<string[]>([]);
   const [selectedOption, setSelectedOption] = useState<string | null>(null);
-  const [showGoalTestimonial, setShowGoalTestimonial] = useState(false);
   const [showDemoStep, setShowDemoStep] = useState(false);
 
   // Le sign-up a maintenant lieu AVANT l'onboarding (voir app/login/page.tsx
@@ -463,7 +424,7 @@ export default function OnboardingPage() {
     });
   }, [router]);
 
-  const isDone = !showGoalTestimonial && !showDemoStep && step >= QUESTIONS.length;
+  const isDone = !showDemoStep && step >= QUESTIONS.length;
   const goal = answers[GOAL_INDEX];
   const subject = answers[SUBJECT_INDEX];
 
@@ -494,7 +455,7 @@ export default function OnboardingPage() {
       });
       setStep((current) => current + 1);
       setSelectedOption(null);
-      if (wasGoalStep) setShowGoalTestimonial(true);
+      if (wasGoalStep) setShowDemoStep(true);
     }, 220);
   };
 
@@ -548,24 +509,12 @@ export default function OnboardingPage() {
           </div>
         )}
 
-        {showGoalTestimonial ? (
-          <TestimonialStep
-            caption="Encore un témoignage d'une étudiante qui utilise déjà Memoflash. C'est le genre de résultat que tu peux viser."
-            onBack={() => {
-              setStep(GOAL_INDEX);
-              setShowGoalTestimonial(false);
-            }}
-            onContinue={() => {
-              setShowGoalTestimonial(false);
-              setShowDemoStep(true);
-            }}
-          />
-        ) : showDemoStep ? (
+        {showDemoStep ? (
           <DemoStep
             subject={subject}
             onBack={() => {
               setShowDemoStep(false);
-              setShowGoalTestimonial(true);
+              setStep(GOAL_INDEX);
             }}
             onContinue={() => setShowDemoStep(false)}
           />
