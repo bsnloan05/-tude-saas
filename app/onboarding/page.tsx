@@ -133,7 +133,18 @@ interface SpeechRecognitionInstance extends EventTarget {
   onend: (() => void) | null;
 }
 
+// Délai de grâce avant la première parole détectée : nettement plus long
+// que le délai "silence après avoir parlé", pour laisser le temps de lire
+// la consigne et de commencer à parler sans se faire couper.
+const INITIAL_GRACE_MS = 12000;
 const SILENCE_STOP_MS = 2500;
+
+// Erreurs de reconnaissance vocale qui signifient vraiment "le micro n'est
+// pas utilisable" (refusé, absent...). Les autres (ex: "no-speech", très
+// fréquente sur Safari dès qu'on appelle stop() nous-mêmes, ou "aborted")
+// ne doivent pas être traitées comme un échec — sinon la démo bascule sur
+// l'exemple statique alors que le micro fonctionnait très bien.
+const FATAL_SPEECH_ERRORS = new Set(["not-allowed", "audio-capture", "service-not-allowed"]);
 
 // Remplace l'ancien questionnaire de personnalité par une démonstration du
 // vrai mécanisme de Memoflash (écoute en direct → fiche), conformément à la
@@ -157,8 +168,13 @@ function DemoStep({
   const [skippedLiveDemo, setSkippedLiveDemo] = useState(false);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Un stop() qu'on déclenche nous-mêmes (minuteur ou bouton "J'ai fini")
+  // fait parfois remonter une erreur côté navigateur (Safari surtout) —
+  // ce flag permet de ne jamais traiter CE cas comme un vrai échec micro.
+  const intentionalStopRef = useRef(false);
 
   const stopListening = () => {
+    intentionalStopRef.current = true;
     if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
     recognitionRef.current?.stop();
   };
@@ -184,10 +200,11 @@ function DemoStep({
     recognition.continuous = true;
     recognition.interimResults = true;
     recognition.lang = "fr-FR";
+    intentionalStopRef.current = false;
 
-    const resetSilenceTimer = () => {
+    const armTimer = (delayMs: number) => {
       if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
-      silenceTimerRef.current = setTimeout(() => recognition.stop(), SILENCE_STOP_MS);
+      silenceTimerRef.current = setTimeout(stopListening, delayMs);
     };
 
     recognition.onresult = (event) => {
@@ -196,11 +213,18 @@ function DemoStep({
         fullTranscript += event.results[i][0].transcript;
       }
       setTranscript(fullTranscript);
-      resetSilenceTimer();
+      // Une fois qu'elle a capté quelque chose, un silence plus court suffit
+      // à conclure que la personne a fini de parler.
+      armTimer(SILENCE_STOP_MS);
     };
-    recognition.onerror = () => {
-      setSkippedLiveDemo(true);
-      setPhase("revealed");
+    recognition.onerror = (event) => {
+      if (FATAL_SPEECH_ERRORS.has(event.error)) {
+        setSkippedLiveDemo(true);
+        setPhase("revealed");
+        return;
+      }
+      // Erreur bénigne (ex: "no-speech" déclenchée par notre propre stop())
+      // : on laisse onend gérer la suite normalement, sans forcer l'exemple.
     };
     recognition.onend = () => setPhase("revealed");
 
@@ -209,7 +233,8 @@ function DemoStep({
     setTranscript("");
     try {
       recognition.start();
-      resetSilenceTimer();
+      // Large délai de grâce avant la première parole détectée.
+      armTimer(INITIAL_GRACE_MS);
     } catch {
       setSkippedLiveDemo(true);
       setPhase("revealed");
@@ -270,9 +295,15 @@ function DemoStep({
             <p className="mb-2 text-xs font-semibold tracking-[0.2em] text-[#6b7690] uppercase">
               Memoflash t&apos;écoute
             </p>
-            <h1 className="mb-6 text-balance text-2xl font-bold text-[#e7ecf5] sm:text-3xl">
+            <h1 className="mb-4 text-balance text-2xl font-bold text-[#e7ecf5] sm:text-3xl">
               Continue à parler...
             </h1>
+            <div className="mb-4 w-full rounded-lg border border-[#232d45] bg-[#141b2e]/60 p-4 text-left">
+              <p className="mb-1 text-xs font-semibold tracking-[0.15em] text-[#6b7690] uppercase">
+                Le texte à lire
+              </p>
+              <p className="text-sm leading-relaxed text-[#8b97b0] italic">{demo.excerpt}</p>
+            </div>
             <div className="relative mb-8 min-h-32 w-full rounded-xl border border-[#2563eb]/40 bg-gradient-to-br from-[#141b2e] to-[#171f36] p-6 pt-8 text-left shadow-[0_8px_24px_rgba(37,99,235,0.15)]">
               <span className="absolute top-4 left-5 flex items-center gap-1.5">
                 <span className="relative flex h-2 w-2">
