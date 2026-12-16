@@ -354,7 +354,15 @@ function DemoStep({
               <FicheContent notes={demo.fiche} highlightMode={true} />
             </div>
             <button
-              onClick={onContinue}
+              onClick={() => {
+                // Sert à app/app/page.tsx : ne pas réoffrir la démo post-signup
+                // à ceux qui ont déjà vu celle-ci (SOP skip exclu, voir plus haut).
+                window.localStorage.setItem(
+                  "onboardingDemoCompleted",
+                  skippedLiveDemo ? "0" : "1",
+                );
+                onContinue();
+              }}
               className="inline-flex h-12 items-center justify-center gap-2 rounded-full bg-[#2563eb] px-8 text-base font-semibold text-white transition-colors transition-transform duration-150 hover:bg-[#1d4ed8] active:scale-95"
             >
               Continuer

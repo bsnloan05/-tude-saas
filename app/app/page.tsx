@@ -186,6 +186,11 @@ export default function Home() {
   // vraiment utilisé la démo. Purement local : un rechargement de page
   // réaffiche l'invite tant que la démo n'a pas été faite pour de vrai.
   const [skipDemo, setSkipDemo] = useState(false);
+  // Si la démo live a déjà été vue pendant l'onboarding (pas sautée via
+  // "Pas maintenant"), on ne réaffiche pas l'invite /app/demo ici — ce
+  // serait répéter la même démonstration deux fois de suite. Posé une
+  // seule fois par app/onboarding/page.tsx, jamais réécrit ensuite.
+  const [onboardingDemoCompleted, setOnboardingDemoCompleted] = useState(false);
   // Tant que /api/usage n'a pas répondu, on ne sait pas encore si ce compte
   // doit voir l'invite démo ou l'écran d'enregistrement classique : on
   // affiche un squelette plutôt que l'un des deux à l'aveugle, pour éviter
@@ -452,6 +457,9 @@ export default function Home() {
 
   useEffect(() => {
     queueMicrotask(() => fetchUsage());
+    if (window.localStorage.getItem("onboardingDemoCompleted") === "1") {
+      setOnboardingDemoCompleted(true);
+    }
   }, []);
 
   useEffect(() => {
@@ -1190,7 +1198,11 @@ export default function Home() {
           </div>
         )}
 
-        {usageLoaded && usage?.demoAvailable && status === "idle" && !skipDemo && (
+        {usageLoaded &&
+          usage?.demoAvailable &&
+          !onboardingDemoCompleted &&
+          status === "idle" &&
+          !skipDemo && (
           <>
             <Link
               href="/app/demo"
@@ -1257,14 +1269,18 @@ export default function Home() {
           </div>
         )}
 
-        {usageLoaded && !isSupported && (!usage?.demoAvailable || skipDemo) && (
+        {usageLoaded &&
+          !isSupported &&
+          (!usage?.demoAvailable || onboardingDemoCompleted || skipDemo) && (
           <p className="rounded-lg border border-amber-900/50 bg-amber-950/50 px-4 py-3 text-sm text-amber-200 print:hidden">
             Ton navigateur ne supporte pas la reconnaissance vocale. Utilise
             Safari (Mac/iPhone) ou Google Chrome.
           </p>
         )}
 
-        {usageLoaded && isSupported && (!usage?.demoAvailable || skipDemo) && (
+        {usageLoaded &&
+          isSupported &&
+          (!usage?.demoAvailable || onboardingDemoCompleted || skipDemo) && (
           <div className="flex flex-col items-center gap-3">
             <button
               onClick={() => {
