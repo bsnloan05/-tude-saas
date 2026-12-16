@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import FicheContent from "@/components/FicheContent";
@@ -538,22 +537,11 @@ export default function OnboardingPage() {
             <span className="text-lg font-bold tracking-tight text-[#e7ecf5]">Memo</span>
             <span className="text-lg font-bold tracking-tight text-[#38bdf8]">flash</span>
           </div>
-          <div className="flex items-center gap-4">
-            {!isDone && (
-              <span className="text-xs text-[#8b97b0]">
-                {stepNumber} / {TOTAL_STEPS}
-              </span>
-            )}
-            <Link
-              href="/app"
-              className="flex items-center gap-1.5 text-sm font-medium text-[#8b97b0] transition-colors duration-150 hover:text-[#e7ecf5]"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4">
-                <path d="M15 18l-6-6 6-6" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-              Passer pour l&apos;instant
-            </Link>
-          </div>
+          {!isDone && (
+            <span className="text-xs text-[#8b97b0]">
+              {stepNumber} / {TOTAL_STEPS}
+            </span>
+          )}
         </header>
       </div>
 
