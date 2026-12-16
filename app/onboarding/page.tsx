@@ -136,7 +136,7 @@ interface SpeechRecognitionInstance extends EventTarget {
 // Délai de grâce avant la première parole détectée : nettement plus long
 // que le délai "silence après avoir parlé", pour laisser le temps de lire
 // la consigne et de commencer à parler sans se faire couper.
-const INITIAL_GRACE_MS = 12000;
+const INITIAL_GRACE_MS = 20000;
 const SILENCE_STOP_MS = 2500;
 
 // Erreurs de reconnaissance vocale qui signifient vraiment "le micro n'est
