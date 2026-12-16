@@ -75,31 +75,31 @@ const DEMOS: Record<DemoKey, { excerpt: string; fiche: string }> = {
     excerpt:
       "Alors aujourd'hui on attaque le premier principe de la thermodynamique. Il faut retenir que l'énergie d'un système isolé se conserve toujours, elle ne se crée pas et ne se perd pas, elle change juste de forme. C'est exactement ce qui explique pourquoi un moteur ne peut jamais avoir un rendement de cent pour cent.",
     fiche:
-      "## Premier principe de la thermodynamique\n\n- L'**énergie totale** d'un système isolé reste **constante** dans le temps.\n- Elle ne se crée pas et ne se perd pas : elle se **transforme** (chaleur ↔ travail).\n- Conséquence directe : un moteur thermique ne peut jamais atteindre **100% de rendement**.\n\n> L'essentiel : l'énergie se conserve toujours, elle change seulement de forme.",
+      "## Premier principe de la thermodynamique\n\n- L'**énergie totale** d'un système isolé reste **constante** dans le temps.\n- Elle ne se crée pas et ne se perd pas : elle se **transforme** (chaleur ↔ travail).\n- Conséquence directe : un moteur thermique ne peut jamais atteindre **100% de rendement**.\n\n```mermaid\nflowchart TD\n  A[Systeme isole] --> B[Energie totale constante]\n  B --> C[Se transforme en chaleur]\n  B --> D[Se transforme en travail]\n```\n\n> L'essentiel : l'énergie se conserve toujours, elle change seulement de forme.",
   },
   eco: {
     excerpt:
       "Aujourd'hui on parle de l'équilibre entre l'offre et la demande sur un marché. Quand le prix d'un bien augmente, la quantité demandée par les consommateurs baisse, alors que les producteurs sont prêts à en vendre davantage. Le prix d'équilibre, c'est exactement le point où ces deux courbes se croisent.",
     fiche:
-      "## Offre et demande : le prix d'équilibre\n\n- Quand le **prix augmente** : la demande **baisse**, l'offre **augmente**.\n- Le **prix d'équilibre** correspond au point où quantité offerte = quantité demandée.\n- Toute variation externe (coût de production, mode, pénurie...) déplace une des deux courbes.\n\n> L'essentiel : le marché s'équilibre naturellement au point où l'offre rencontre la demande.",
+      "## Offre et demande : le prix d'équilibre\n\n- Quand le **prix augmente** : la demande **baisse**, l'offre **augmente**.\n- Le **prix d'équilibre** correspond au point où quantité offerte = quantité demandée.\n- Toute variation externe (coût de production, mode, pénurie...) déplace une des deux courbes.\n\n```mermaid\nflowchart TD\n  A[Le prix augmente] --> B[La demande baisse]\n  A --> C[Offre augmente]\n  B --> D[Equilibre du marche]\n  C --> D\n```\n\n> L'essentiel : le marché s'équilibre naturellement au point où l'offre rencontre la demande.",
   },
   medecine: {
     excerpt:
       "On continue sur le cycle cardiaque. Le cœur fonctionne en deux temps principaux : la systole, où les ventricules se contractent et éjectent le sang vers les artères, et la diastole, où le cœur se relâche et se remplit à nouveau de sang. Ce cycle se répète environ soixante-dix à quatre-vingts fois par minute au repos.",
     fiche:
-      "## Le cycle cardiaque\n\n- **Systole** : contraction des ventricules → éjection du sang vers les artères.\n- **Diastole** : relâchement du cœur → remplissage en sang.\n- Fréquence au repos : environ **70-80 battements/minute**.\n\n> L'essentiel : le cœur alterne contraction (systole) et relâchement (diastole) en continu.",
+      "## Le cycle cardiaque\n\n- **Systole** : contraction des ventricules → éjection du sang vers les artères.\n- **Diastole** : relâchement du cœur → remplissage en sang.\n- Fréquence au repos : environ **70-80 battements/minute**.\n\n```mermaid\nflowchart TD\n  A[Systole] --> B[Ejection vers les arteres]\n  B --> C[Diastole]\n  C --> D[Remplissage en sang]\n  D --> A\n```\n\n> L'essentiel : le cœur alterne contraction (systole) et relâchement (diastole) en continu.",
   },
   lettres: {
     excerpt:
       "Aujourd'hui on commence le mouvement romantique du dix-neuvième siècle. Contrairement aux classiques, les auteurs romantiques mettent en avant l'expression des sentiments personnels, la nature, et une certaine révolte contre les règles établies. On pense évidemment à Victor Hugo ou à Lamartine.",
     fiche:
-      "## Le romantisme (XIXe siècle)\n\n- Mouvement littéraire qui met en avant l'**expression des sentiments** et de l'individu.\n- Forte présence de la **nature** et du **lyrisme personnel**.\n- Rupture avec les règles classiques, parfois une forme de **révolte**.\n- Auteurs clés : **Victor Hugo**, **Lamartine**.\n\n> L'essentiel : le romantisme privilégie l'émotion et l'individu face aux règles classiques.",
+      "## Le romantisme (XIXe siècle)\n\n- Mouvement littéraire qui met en avant l'**expression des sentiments** et de l'individu.\n- Forte présence de la **nature** et du **lyrisme personnel**.\n- Rupture avec les règles classiques, parfois une forme de **révolte**.\n- Auteurs clés : **Victor Hugo**, **Lamartine**.\n\n```mermaid\nflowchart TD\n  A[Romantisme XIXe siecle] --> B[Expression des sentiments]\n  A --> C[Lyrisme de la nature]\n  A --> D[Rupture avec le classicisme]\n```\n\n> L'essentiel : le romantisme privilégie l'émotion et l'individu face aux règles classiques.",
   },
   autre: {
     excerpt:
       "On termine aujourd'hui sur les grandes causes de la révolution industrielle en Europe. Il y a d'abord l'apparition de la machine à vapeur, qui permet de remplacer la force humaine et animale dans les usines. Ensuite, l'exode rural amène une main-d'œuvre importante vers les villes.",
     fiche:
-      "## Les causes de la révolution industrielle\n\n- Invention de la **machine à vapeur** : remplace la force humaine/animale.\n- **Exode rural** : la main-d'œuvre se déplace vers les villes et les usines.\n- Résultat : forte **explosion de la production** entre 1800 et 1850.\n\n> L'essentiel : la machine à vapeur et l'exode rural ont déclenché l'explosion industrielle du XIXe siècle.",
+      "## Les causes de la révolution industrielle\n\n- Invention de la **machine à vapeur** : remplace la force humaine/animale.\n- **Exode rural** : la main-d'œuvre se déplace vers les villes et les usines.\n- Résultat : forte **explosion de la production** entre 1800 et 1850.\n\n```mermaid\nflowchart TD\n  A[Machine a vapeur] --> C[Explosion de la production]\n  B[Exode rural] --> C\n```\n\n> L'essentiel : la machine à vapeur et l'exode rural ont déclenché l'explosion industrielle du XIXe siècle.",
   },
 };
 
@@ -346,7 +346,7 @@ function DemoStep({
               </p>
             )}
             <div className="mb-8 w-full rounded-xl border border-[#232d45] bg-gradient-to-br from-[#141b2e] to-[#171f36] p-6 text-left shadow-[0_8px_24px_rgba(0,0,0,0.25)]">
-              <FicheContent notes={demo.fiche} highlightMode={false} />
+              <FicheContent notes={demo.fiche} highlightMode={true} />
             </div>
             <button
               onClick={onContinue}
