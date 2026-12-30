@@ -17,6 +17,18 @@ interface Fiche {
 // Doit correspondre à DELAY_BETWEEN_CALLS_MS dans lib/fiche-generation.ts.
 const CHUNK_DELAY_MS = 60000;
 
+const SUBJECT_OPTIONS = [
+  "Maths",
+  "Français",
+  "Histoire-Géo",
+  "SVT",
+  "Physique-Chimie",
+  "Anglais",
+  "Philosophie",
+  "Économie",
+];
+const OTHER_SUBJECT = "Autre";
+
 const MONTH_NAMES = [
   "janvier",
   "février",
@@ -188,13 +200,31 @@ function RocketSlider({ value, onChange }: { value: number; onChange: (v: number
   );
 }
 
+type Step = 1 | 2 | 3 | 4;
+const TOTAL_STEPS = 4;
+
 export default function ExamCreate() {
   const router = useRouter();
+  const [step, setStep] = useState<Step>(1);
+
+  // Étape 1 : matière
+  const [subject, setSubject] = useState("");
+  const [selectedPreset, setSelectedPreset] = useState("");
+
+  // Étape 2 : source (fiche existante OU PDF importé, mutuellement exclusifs)
   const [fiches, setFiches] = useState<Fiche[] | null>(null);
   const [selectedFicheId, setSelectedFicheId] = useState("");
-  const [subject, setSubject] = useState("");
+  const [pdfFileName, setPdfFileName] = useState("");
+  const [pdfText, setPdfText] = useState("");
+  const [pdfUploading, setPdfUploading] = useState(false);
+  const [pdfError, setPdfError] = useState("");
+  const pdfInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Étape 3 et 4
   const [examDate, setExamDate] = useState("");
   const [targetPercent, setTargetPercent] = useState(70);
+
+  // Génération finale
   const [status, setStatus] = useState<"idle" | "generating" | "error">("idle");
   const [progress, setProgress] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
@@ -221,6 +251,58 @@ export default function ExamCreate() {
     setTimeout(() => {
       router.push("/pricing?from=revision");
     }, 1500);
+  };
+
+  const selectPreset = (preset: string) => {
+    setSelectedPreset(preset);
+    setSubject(preset === OTHER_SUBJECT ? "" : preset);
+  };
+
+  const handlePdfChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (file.size > 20 * 1024 * 1024) {
+      setPdfError("Ce PDF est trop lourd (20 Mo maximum).");
+      return;
+    }
+
+    setPdfUploading(true);
+    setPdfError("");
+    try {
+      const supabase = createClient();
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (!user) {
+        router.push("/login");
+        return;
+      }
+
+      const path = `${user.id}/${crypto.randomUUID()}.pdf`;
+      const { error: uploadError } = await supabase.storage
+        .from("audio-imports")
+        .upload(path, file, { contentType: "application/pdf" });
+      if (uploadError) throw new Error("L'envoi du PDF a échoué.");
+
+      const extractResponse = await fetch("/api/revision/extract-pdf", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path }),
+      });
+      if (!extractResponse.ok) {
+        const data = await extractResponse.json().catch(() => ({}));
+        throw new Error(data.error || "L'import a échoué.");
+      }
+      const { text } = await extractResponse.json();
+      setPdfText(text);
+      setPdfFileName(file.name.replace(/\.pdf$/i, ""));
+      setSelectedFicheId("");
+    } catch (error) {
+      setPdfError(error instanceof Error ? error.message : "Une erreur est survenue.");
+    } finally {
+      setPdfUploading(false);
+    }
   };
 
   const runChunkedGeneration = async (
@@ -276,7 +358,10 @@ export default function ExamCreate() {
 
   const handleGenerate = async () => {
     const fiche = fiches?.find((f) => f.id === selectedFicheId);
-    if (!fiche || !subject.trim()) return;
+    const text = fiche?.content || pdfText;
+    const title = fiche ? ficheTitle(fiche.title, fiche.content) : pdfFileName;
+    if (!text || !subject.trim()) return;
+
     if (!hasRevisionAccess(plan)) {
       redirectToPaywall();
       return;
@@ -286,16 +371,15 @@ export default function ExamCreate() {
     setErrorMessage("");
     setIsPlanError(false);
     setProgress("Génération de l'examen...");
-    const title = ficheTitle(fiche.title, fiche.content);
 
     try {
       const response = await fetch("/api/revision/exam", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          text: fiche.content,
+          text,
           title,
-          sourceFicheId: fiche.id,
+          sourceFicheId: fiche?.id || null,
           subject,
           examDate: examDate || null,
           targetPercent,
@@ -308,7 +392,7 @@ export default function ExamCreate() {
       }
       const data = await response.json();
       const setId = data.needsChunking
-        ? await runChunkedGeneration(data.chunks, title, fiche.id)
+        ? await runChunkedGeneration(data.chunks, title, fiche?.id || null)
         : data.setId;
 
       router.push(`/app/revision/examens/${setId}`);
@@ -327,7 +411,25 @@ export default function ExamCreate() {
     );
   }
 
-  const canGenerate = subject.trim().length > 0 && !!selectedFicheId;
+  const hasSource = !!selectedFicheId || !!pdfText;
+
+  const stepHeader = (
+    <div className="mb-6 flex items-center justify-between">
+      {step > 1 ? (
+        <button
+          onClick={() => setStep((s) => (s - 1) as Step)}
+          className="text-sm font-medium text-[#8b97b0] transition-colors hover:text-[#e7ecf5]"
+        >
+          ← Précédent
+        </button>
+      ) : (
+        <span />
+      )}
+      <span className="text-sm font-medium text-[#6b7690]">
+        Étape {step} / {TOTAL_STEPS}
+      </span>
+    </div>
+  );
 
   return (
     <div className="flex flex-col gap-6">
@@ -346,61 +448,145 @@ export default function ExamCreate() {
       )}
 
       <div className="rounded-xl border border-[#232d45] bg-[#0d1424]/60 p-8">
-        <h2 className="mb-5 text-lg font-semibold text-[#e7ecf5]">Matière</h2>
-        <input
-          type="text"
-          value={subject}
-          onChange={(event) => setSubject(event.target.value)}
-          placeholder="Ex : Maths, Histoire, SVT..."
-          className="w-full rounded-md border border-[#2a3552] bg-[#0b1120] px-4 py-3 text-base text-[#e7ecf5] placeholder:text-[#4a5574]"
-        />
-      </div>
+        {stepHeader}
 
-      <div className="rounded-xl border border-[#232d45] bg-[#0d1424]/60 p-8">
-        <h2 className="mb-5 text-lg font-semibold text-[#e7ecf5]">Fiche à réviser</h2>
-        {fiches === null ? (
-          <p className="text-base text-[#8b97b0]">Chargement...</p>
-        ) : fiches.length === 0 ? (
-          <p className="text-base text-[#8b97b0]">
-            Tu n&apos;as encore aucune fiche. Crée d&apos;abord une fiche de cours.
-          </p>
-        ) : (
-          <select
-            value={selectedFicheId}
-            onChange={(event) => setSelectedFicheId(event.target.value)}
-            className="w-full rounded-md border border-[#2a3552] bg-[#0b1120] px-4 py-3 text-base text-[#e7ecf5]"
-          >
-            <option value="">Choisis une fiche...</option>
-            {fiches.map((fiche) => (
-              <option key={fiche.id} value={fiche.id}>
-                {ficheTitle(fiche.title, fiche.content)}
-              </option>
-            ))}
-          </select>
+        {step === 1 && (
+          <>
+            <h2 className="mb-5 text-lg font-semibold text-[#e7ecf5]">
+              Quelle matière concerne ton examen ?
+            </h2>
+            <div className="flex flex-wrap gap-3">
+              {[...SUBJECT_OPTIONS, OTHER_SUBJECT].map((preset) => (
+                <button
+                  key={preset}
+                  onClick={() => selectPreset(preset)}
+                  className={`rounded-full border px-5 py-2.5 text-base font-medium transition-colors duration-150 ${
+                    selectedPreset === preset
+                      ? "border-[#2563eb] bg-[#2563eb]/20 text-[#e7ecf5]"
+                      : "border-[#2a3552] text-[#c3cbdc] hover:bg-[#1b2440]"
+                  }`}
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+            {selectedPreset === OTHER_SUBJECT && (
+              <input
+                type="text"
+                autoFocus
+                value={subject}
+                onChange={(event) => setSubject(event.target.value)}
+                placeholder="Précise ta matière..."
+                className="mt-4 w-full rounded-md border border-[#2a3552] bg-[#0b1120] px-4 py-3 text-base text-[#e7ecf5] placeholder:text-[#4a5574]"
+              />
+            )}
+          </>
+        )}
+
+        {step === 2 && (
+          <>
+            <h2 className="mb-5 text-lg font-semibold text-[#e7ecf5]">
+              Sur quel contenu réviser ?
+            </h2>
+            <div className="mb-6">
+              <h3 className="mb-3 text-sm font-semibold text-[#8b97b0]">Depuis une fiche existante</h3>
+              {fiches === null ? (
+                <p className="text-base text-[#8b97b0]">Chargement...</p>
+              ) : fiches.length === 0 ? (
+                <p className="text-base text-[#8b97b0]">Tu n&apos;as encore aucune fiche.</p>
+              ) : (
+                <select
+                  value={selectedFicheId}
+                  onChange={(event) => {
+                    setSelectedFicheId(event.target.value);
+                    if (event.target.value) {
+                      setPdfText("");
+                      setPdfFileName("");
+                    }
+                  }}
+                  className="w-full rounded-md border border-[#2a3552] bg-[#0b1120] px-4 py-3 text-base text-[#e7ecf5]"
+                >
+                  <option value="">Choisis une fiche...</option>
+                  {fiches.map((fiche) => (
+                    <option key={fiche.id} value={fiche.id}>
+                      {ficheTitle(fiche.title, fiche.content)}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            <div>
+              <h3 className="mb-3 text-sm font-semibold text-[#8b97b0]">Depuis un nouveau PDF</h3>
+              {pdfError && <p className="mb-3 text-sm text-red-300">{pdfError}</p>}
+              <input
+                ref={pdfInputRef}
+                type="file"
+                accept="application/pdf"
+                className="hidden"
+                onChange={handlePdfChange}
+              />
+              {pdfText ? (
+                <p className="text-base text-emerald-300">
+                  PDF importé : {pdfFileName} ✓{" "}
+                  <button
+                    onClick={() => {
+                      setPdfText("");
+                      setPdfFileName("");
+                    }}
+                    className="ml-2 text-sm text-[#8b97b0] underline hover:text-[#e7ecf5]"
+                  >
+                    retirer
+                  </button>
+                </p>
+              ) : (
+                <button
+                  onClick={() => pdfInputRef.current?.click()}
+                  disabled={pdfUploading}
+                  className="rounded-full border border-[#2a3552] px-6 py-3 text-base font-medium text-[#c3cbdc] transition-colors transition-transform duration-150 hover:bg-[#1b2440] active:scale-95 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {pdfUploading ? "Import en cours..." : "Importer un PDF"}
+                </button>
+              )}
+            </div>
+          </>
+        )}
+
+        {step === 3 && (
+          <>
+            <h2 className="mb-1 text-lg font-semibold text-[#e7ecf5]">Date de l&apos;examen</h2>
+            <p className="mb-4 text-sm text-[#8b97b0]">Optionnel, juste pour te motiver.</p>
+            <ExamCalendar value={examDate} onChange={setExamDate} />
+          </>
+        )}
+
+        {step === 4 && (
+          <>
+            <h2 className="mb-1 text-lg font-semibold text-[#e7ecf5]">Objectif de réussite</h2>
+            <p className="mb-2 text-sm text-[#8b97b0]">
+              Plus l&apos;objectif est élevé, plus l&apos;examen sera exigeant.
+            </p>
+            <RocketSlider value={targetPercent} onChange={setTargetPercent} />
+          </>
         )}
       </div>
 
-      <div className="rounded-xl border border-[#232d45] bg-[#0d1424]/60 p-8">
-        <h2 className="mb-5 text-lg font-semibold text-[#e7ecf5]">Date de l&apos;examen</h2>
-        <p className="mb-4 text-sm text-[#8b97b0]">Optionnel, juste pour te motiver.</p>
-        <ExamCalendar value={examDate} onChange={setExamDate} />
-      </div>
-
-      <div className="rounded-xl border border-[#232d45] bg-[#0d1424]/60 p-8">
-        <h2 className="mb-1 text-lg font-semibold text-[#e7ecf5]">Objectif de réussite</h2>
-        <p className="mb-2 text-sm text-[#8b97b0]">
-          Plus l&apos;objectif est élevé, plus l&apos;examen sera exigeant.
-        </p>
-        <RocketSlider value={targetPercent} onChange={setTargetPercent} />
-      </div>
-
-      <button
-        onClick={handleGenerate}
-        disabled={!canGenerate}
-        className="rounded-full bg-[#2563eb] px-6 py-3.5 text-base font-semibold text-white transition-colors transition-transform duration-150 hover:bg-[#1d4ed8] active:scale-95 disabled:cursor-not-allowed disabled:opacity-50"
-      >
-        Créer mon examen
-      </button>
+      {step < 4 ? (
+        <button
+          onClick={() => setStep((s) => (s + 1) as Step)}
+          disabled={step === 1 ? !subject.trim() : step === 2 ? !hasSource : false}
+          className="rounded-full bg-[#2563eb] px-6 py-3.5 text-base font-semibold text-white transition-colors transition-transform duration-150 hover:bg-[#1d4ed8] active:scale-95 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {step === 3 ? "OK" : "Continuer"}
+        </button>
+      ) : (
+        <button
+          onClick={handleGenerate}
+          className="rounded-full bg-[#2563eb] px-6 py-3.5 text-base font-semibold text-white transition-colors transition-transform duration-150 hover:bg-[#1d4ed8] active:scale-95"
+        >
+          Créer mon examen
+        </button>
+      )}
     </div>
   );
 }
