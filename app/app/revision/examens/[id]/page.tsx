@@ -19,7 +19,9 @@ interface OpenQuestion {
   idealAnswer: string;
 }
 interface ExamData {
+  title: string | null;
   subject: string;
+  sourceFicheId: string | null;
   examDate: string | null;
   targetPercent: number;
   quiz: QuizQuestion[];
@@ -28,9 +30,24 @@ interface ExamData {
   oral: OpenQuestion[];
   lastScore: number | null;
   lastTotal: number | null;
+  attemptScores: number[];
 }
 
-type Phase = "intro" | "quiz" | "flashcards" | "written" | "oral" | "grading" | "results";
+// Nombre de tentatives (fenêtre glissante) sur lesquelles on calcule la
+// moyenne de "prêt pour l'examen" : voir finishWithGrading.
+const ATTEMPT_WINDOW = 10;
+// Doit correspondre à DELAY_BETWEEN_CALLS_MS dans lib/fiche-generation.ts.
+const CHUNK_DELAY_MS = 60000;
+
+type Phase =
+  | "intro"
+  | "quiz"
+  | "flashcards"
+  | "written"
+  | "oral"
+  | "grading"
+  | "regenerating"
+  | "results";
 
 // Mêmes interfaces locales que app/onboarding/page.tsx : on évite un second
 // `declare global` (celui de app/app/page.tsx fait déjà foi projet-wide) et on
@@ -106,13 +123,18 @@ export default function ExamPracticePage() {
 
   // Résultats
   const [overallPercent, setOverallPercent] = useState<number | null>(null);
+  const [previousAttemptScore, setPreviousAttemptScore] = useState<number | null>(null);
   const [gradingError, setGradingError] = useState("");
+  const [regenerateError, setRegenerateError] = useState("");
+  const [regenerateProgress, setRegenerateProgress] = useState("");
 
-  useEffect(() => {
+  const fetchExam = () => {
     const supabase = createClient();
-    supabase
+    return supabase
       .from("exam_sets")
-      .select("subject, exam_date, target_percent, quiz, flashcards, written, oral, last_score, last_total")
+      .select(
+        "title, subject, source_fiche_id, exam_date, target_percent, quiz, flashcards, written, oral, last_score, last_total, attempt_scores",
+      )
       .eq("id", params.id)
       .single()
       .then(({ data, error }) => {
@@ -121,7 +143,9 @@ export default function ExamPracticePage() {
           return;
         }
         setExam({
+          title: data.title,
           subject: data.subject,
+          sourceFicheId: data.source_fiche_id,
           examDate: data.exam_date,
           targetPercent: data.target_percent,
           quiz: Array.isArray(data.quiz) ? data.quiz : [],
@@ -130,8 +154,15 @@ export default function ExamPracticePage() {
           oral: Array.isArray(data.oral) ? data.oral : [],
           lastScore: data.last_score,
           lastTotal: data.last_total,
+          attemptScores: Array.isArray(data.attempt_scores) ? data.attempt_scores : [],
         });
+        setPreviousAttemptScore((current) => (current === null ? data.last_score : current));
       });
+  };
+
+  useEffect(() => {
+    fetchExam();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params.id]);
 
   // Prépare une instance de reconnaissance vocale dès l'entrée dans la phase
@@ -277,13 +308,19 @@ export default function ExamPracticePage() {
     const percent = Math.round(((quizFrac + flashFrac + writtenFrac + oralFrac) / 4) * 100);
 
     setOverallPercent(percent);
+    setPreviousAttemptScore(exam.lastScore);
+    const updatedAttemptScores = [...exam.attemptScores, percent].slice(-ATTEMPT_WINDOW);
+    setExam({ ...exam, lastScore: percent, lastTotal: 100, attemptScores: updatedAttemptScores });
     setPhase("results");
 
     const supabase = createClient();
-    await supabase.from("exam_sets").update({ last_score: percent, last_total: 100 }).eq("id", params.id);
+    await supabase
+      .from("exam_sets")
+      .update({ last_score: percent, last_total: 100, attempt_scores: updatedAttemptScores })
+      .eq("id", params.id);
   };
 
-  const restart = () => {
+  const resetAttemptState = () => {
     setQuizIndex(0);
     setQuizSelected(null);
     setQuizScore(0);
@@ -298,7 +335,103 @@ export default function ExamPracticePage() {
     setOralInput("");
     setMicBlocked(false);
     setOverallPercent(null);
+  };
+
+  // "Recommencer" : refait exactement le même examen (mêmes questions).
+  const restart = () => {
+    resetAttemptState();
     setPhase("quiz");
+  };
+
+  // "Continuer" : régénère un nouvel examen (questions différentes) à partir
+  // de la même fiche, matière et objectif, pour un vrai nouveau test (voir
+  // ATTEMPT_WINDOW) plutôt qu'une répétition des mêmes questions.
+  const continueWithNewTest = async () => {
+    if (!exam) return;
+    if (!exam.sourceFicheId) {
+      setRegenerateError("La fiche d'origine de cet examen est introuvable.");
+      return;
+    }
+
+    setPhase("regenerating");
+    setRegenerateError("");
+    setRegenerateProgress("Lecture de la fiche...");
+
+    const supabase = createClient();
+    const { data: fiche, error: ficheError } = await supabase
+      .from("fiches")
+      .select("content")
+      .eq("id", exam.sourceFicheId)
+      .single();
+
+    if (ficheError || !fiche?.content) {
+      setRegenerateError("La fiche d'origine de cet examen est introuvable.");
+      setPhase("results");
+      return;
+    }
+
+    const basePayload = {
+      title: exam.title,
+      sourceFicheId: exam.sourceFicheId,
+      subject: exam.subject,
+      examDate: exam.examDate,
+      targetPercent: exam.targetPercent,
+      examSetId: params.id,
+    };
+
+    try {
+      setRegenerateProgress("Génération d'un nouveau test...");
+      const response = await fetch("/api/revision/exam", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: fiche.content, ...basePayload }),
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || "La génération a échoué.");
+      }
+      const data = await response.json();
+
+      if (data.needsChunking) {
+        const condensedChunks: string[] = [];
+        for (let i = 0; i < data.chunks.length; i++) {
+          if (i > 0) {
+            setRegenerateProgress(`Pause anti-surcharge avant la suite (${i}/${data.chunks.length})...`);
+            await new Promise((resolve) => setTimeout(resolve, CHUNK_DELAY_MS));
+          }
+          setRegenerateProgress(`Lecture du contenu (${i + 1}/${data.chunks.length})...`);
+          const chunkResponse = await fetch("/api/generate-notes/chunk", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ chunk: data.chunks[i], source: "document" }),
+          });
+          if (!chunkResponse.ok) {
+            const chunkData = await chunkResponse.json().catch(() => ({}));
+            throw new Error(chunkData.error || "La génération a échoué.");
+          }
+          const chunkData = await chunkResponse.json();
+          condensedChunks.push(chunkData.condensed ?? "");
+        }
+        setRegenerateProgress("Génération d'un nouveau test...");
+        await new Promise((resolve) => setTimeout(resolve, CHUNK_DELAY_MS));
+        const finalResponse = await fetch("/api/revision/exam/finalize", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ condensedChunks, ...basePayload }),
+        });
+        if (!finalResponse.ok) {
+          const finalData = await finalResponse.json().catch(() => ({}));
+          throw new Error(finalData.error || "La génération a échoué.");
+        }
+      }
+
+      await fetchExam();
+      resetAttemptState();
+      setPhase("quiz");
+    } catch (err) {
+      setRegenerateError(err instanceof Error ? err.message : "Une erreur est survenue.");
+      setPhase("results");
+    }
   };
 
   if (error) {
@@ -322,18 +455,29 @@ export default function ExamPracticePage() {
     );
   }
 
+  const completedAttempts = exam.attemptScores.length;
+  const displayedAttemptCount =
+    phase === "results" || phase === "intro"
+      ? completedAttempts
+      : Math.min(completedAttempts + 1, ATTEMPT_WINDOW);
+
   const headerBar = (
     <div className="mb-8 flex items-center justify-between">
       <Link href="/app/revision" className="text-base font-medium text-[#8b97b0] transition-colors hover:text-[#e7ecf5]">
         ← Révision
       </Link>
-      <button
-        onClick={handleDelete}
-        disabled={deleting}
-        className="text-base font-medium text-red-300 transition-colors hover:text-red-200 disabled:opacity-50"
-      >
-        Supprimer
-      </button>
+      <div className="flex items-center gap-4">
+        <span className="rounded-full border border-[#2a3552] px-3 py-1 text-sm font-medium text-[#8b97b0]">
+          Test {displayedAttemptCount} / {ATTEMPT_WINDOW}
+        </span>
+        <button
+          onClick={handleDelete}
+          disabled={deleting}
+          className="text-base font-medium text-red-300 transition-colors hover:text-red-200 disabled:opacity-50"
+        >
+          Supprimer
+        </button>
+      </div>
     </div>
   );
 
@@ -631,11 +775,18 @@ export default function ExamPracticePage() {
     );
   }
 
-  if (phase === "grading") {
+  if (phase === "grading" || phase === "regenerating") {
     return (
-      <div className="flex flex-col items-center gap-3 px-4 py-24 text-center">
-        <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-[#38bdf8]" />
-        <p className="text-base text-[#8b97b0]">Correction en cours...</p>
+      <div className="flex flex-col items-center px-4 py-12">
+        <div className="w-full max-w-3xl">
+          {headerBar}
+          <div className="flex flex-col items-center gap-3 py-12 text-center">
+            <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-[#38bdf8]" />
+            <p className="text-base text-[#8b97b0]">
+              {phase === "grading" ? "Correction en cours..." : regenerateProgress}
+            </p>
+          </div>
+        </div>
       </div>
     );
   }
@@ -644,40 +795,69 @@ export default function ExamPracticePage() {
   const percent = overallPercent ?? 0;
   const note20 = Math.round((percent / 100) * 20 * 10) / 10;
   const reachedGoal = percent >= exam.targetPercent;
-  const previousScore = exam.lastScore;
+  const previousScore = previousAttemptScore;
+  const readyForWindow = completedAttempts >= ATTEMPT_WINDOW;
+  const windowAverage = readyForWindow
+    ? Math.round(exam.attemptScores.reduce((a, b) => a + b, 0) / exam.attemptScores.length)
+    : null;
+  const windowNote20 = windowAverage !== null ? Math.round((windowAverage / 100) * 20 * 10) / 10 : null;
+  const windowReady = windowAverage !== null && windowAverage >= exam.targetPercent;
 
   return (
-    <div className="flex flex-col items-center px-4 py-16">
-      <div className="w-full max-w-2xl text-center">
-        <h1 className="mb-3 text-3xl font-bold text-[#e7ecf5]">Examen de {exam.subject}</h1>
-        <p className="mb-8 text-base text-[#8b97b0]">Terminé</p>
-        {gradingError && (
-          <p className="mb-6 text-sm text-amber-300">{gradingError}</p>
-        )}
-        <p className={`mb-2 text-7xl font-bold ${reachedGoal ? "text-emerald-400" : "text-[#38bdf8]"}`}>
-          {note20} / 20
-        </p>
-        <p className="mb-3 text-base text-[#8b97b0]">
-          {percent}% · objectif {exam.targetPercent}%{" "}
-          {reachedGoal ? "— objectif atteint 🎉" : "— pas encore atteint"}
-        </p>
-        {previousScore !== null && (
-          <p className="mb-10 text-sm text-[#6b7690]">Tentative précédente : {previousScore}%</p>
-        )}
-        {!previousScore && <div className="mb-10" />}
-        <div className="flex items-center justify-center gap-4">
-          <button
-            onClick={restart}
-            className="rounded-full bg-[#2563eb] px-8 py-3.5 text-base font-semibold text-white transition-colors transition-transform duration-150 hover:bg-[#1d4ed8] active:scale-95"
-          >
-            Recommencer
-          </button>
-          <Link
-            href="/app/revision"
-            className="rounded-full border border-[#2a3552] px-8 py-3.5 text-base font-medium text-[#c3cbdc] transition-colors transition-transform duration-150 hover:bg-[#1b2440] active:scale-95"
-          >
-            Retour à Révision
-          </Link>
+    <div className="flex flex-col items-center px-4 py-12">
+      <div className="w-full max-w-2xl">
+        {headerBar}
+        <div className="text-center">
+          <h1 className="mb-3 text-3xl font-bold text-[#e7ecf5]">Examen de {exam.subject}</h1>
+          <p className="mb-8 text-base text-[#8b97b0]">Terminé</p>
+          {gradingError && <p className="mb-6 text-sm text-amber-300">{gradingError}</p>}
+          {regenerateError && <p className="mb-6 text-sm text-red-300">{regenerateError}</p>}
+          <p className={`mb-2 text-7xl font-bold ${reachedGoal ? "text-emerald-400" : "text-[#38bdf8]"}`}>
+            {note20} / 20
+          </p>
+          <p className="mb-3 text-base text-[#8b97b0]">
+            {percent}% · objectif {exam.targetPercent}%{" "}
+            {reachedGoal ? "— objectif atteint 🎉" : "— pas encore atteint"}
+          </p>
+          {previousScore !== null && (
+            <p className="mb-6 text-sm text-[#6b7690]">Tentative précédente : {previousScore}%</p>
+          )}
+          {!previousScore && <div className="mb-6" />}
+
+          {windowAverage !== null && (
+            <div
+              className={`mb-8 rounded-xl border p-6 ${
+                windowReady
+                  ? "border-emerald-700 bg-emerald-950/30"
+                  : "border-amber-700 bg-amber-950/30"
+              }`}
+            >
+              <p className={`mb-1 text-lg font-semibold ${windowReady ? "text-emerald-300" : "text-amber-300"}`}>
+                {windowReady
+                  ? "Tu es prêt·e pour l'examen 🎉"
+                  : "Pas encore prêt·e, continue à t'entraîner"}
+              </p>
+              <p className="text-sm text-[#8b97b0]">
+                Moyenne sur tes {exam.attemptScores.length} derniers tests : {windowNote20} / 20 (objectif{" "}
+                {exam.targetPercent}%)
+              </p>
+            </div>
+          )}
+
+          <div className="flex items-center justify-center gap-4">
+            <button
+              onClick={restart}
+              className="rounded-full border border-[#2a3552] px-8 py-3.5 text-base font-medium text-[#c3cbdc] transition-colors transition-transform duration-150 hover:bg-[#1b2440] active:scale-95"
+            >
+              Recommencer
+            </button>
+            <button
+              onClick={continueWithNewTest}
+              className="rounded-full bg-[#2563eb] px-8 py-3.5 text-base font-semibold text-white transition-colors transition-transform duration-150 hover:bg-[#1d4ed8] active:scale-95"
+            >
+              Continuer
+            </button>
+          </div>
         </div>
       </div>
     </div>

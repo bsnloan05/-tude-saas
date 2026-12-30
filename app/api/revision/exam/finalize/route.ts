@@ -10,7 +10,7 @@ export const maxDuration = 60;
 // (voir /api/revision/exam) : fusionne les morceaux condensés et génère
 // l'examen final.
 export async function POST(request: NextRequest) {
-  const { condensedChunks, title, sourceFicheId, subject, examDate, targetPercent } =
+  const { condensedChunks, title, sourceFicheId, subject, examDate, targetPercent, examSetId } =
     await request.json();
 
   if (
@@ -69,6 +69,27 @@ export async function POST(request: NextRequest) {
         { error: "Impossible de générer un examen à partir de ce contenu." },
         { status: 500 },
       );
+    }
+
+    if (examSetId && typeof examSetId === "string") {
+      const { error: updateError } = await supabase
+        .from("exam_sets")
+        .update({
+          quiz: content.quiz,
+          flashcards: content.flashcards,
+          written: content.written,
+          oral: content.oral,
+        })
+        .eq("id", examSetId)
+        .eq("user_id", user.id);
+
+      if (updateError) {
+        return NextResponse.json(
+          { error: "L'examen a été régénéré mais n'a pas pu être enregistré." },
+          { status: 500 },
+        );
+      }
+      return NextResponse.json({ setId: examSetId });
     }
 
     const { data: set, error: insertError } = await supabase

@@ -16,7 +16,8 @@ export const maxDuration = 60;
 // renvoyé en morceaux au navigateur, condensés via /api/generate-notes/chunk
 // puis finalisés via /api/revision/exam/finalize.
 export async function POST(request: NextRequest) {
-  const { text, title, sourceFicheId, subject, examDate, targetPercent } = await request.json();
+  const { text, title, sourceFicheId, subject, examDate, targetPercent, examSetId } =
+    await request.json();
 
   if (!text || typeof text !== "string" || text.trim().length === 0) {
     return NextResponse.json({ error: "Texte vide." }, { status: 400 });
@@ -67,6 +68,7 @@ export async function POST(request: NextRequest) {
       subject: cleanSubject,
       examDate: cleanExamDate,
       targetPercent,
+      examSetId: examSetId ?? null,
     });
   }
 
@@ -83,6 +85,30 @@ export async function POST(request: NextRequest) {
         { error: "Impossible de générer un examen à partir de ce contenu." },
         { status: 500 },
       );
+    }
+
+    // examSetId présent = régénération ("Continuer" avec de nouvelles
+    // questions) sur un examen existant : on met à jour son contenu sans
+    // toucher à son historique de tentatives (attempt_scores).
+    if (examSetId && typeof examSetId === "string") {
+      const { error: updateError } = await supabase
+        .from("exam_sets")
+        .update({
+          quiz: content.quiz,
+          flashcards: content.flashcards,
+          written: content.written,
+          oral: content.oral,
+        })
+        .eq("id", examSetId)
+        .eq("user_id", user.id);
+
+      if (updateError) {
+        return NextResponse.json(
+          { error: "L'examen a été régénéré mais n'a pas pu être enregistré." },
+          { status: 500 },
+        );
+      }
+      return NextResponse.json({ setId: examSetId });
     }
 
     const { data: set, error: insertError } = await supabase
