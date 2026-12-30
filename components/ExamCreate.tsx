@@ -456,7 +456,11 @@ export default function ExamCreate() {
         </div>
       )}
 
-      <div>
+      <div
+        className={
+          step === 3 ? "rounded-xl border border-[#232d45] bg-[#0d1424]/60 p-8" : undefined
+        }
+      >
         {stepHeader}
 
         {step === 1 && (
