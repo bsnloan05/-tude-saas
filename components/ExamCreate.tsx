@@ -404,8 +404,17 @@ export default function ExamCreate() {
 
   if (status === "generating") {
     return (
-      <div className="flex flex-col items-center gap-3 rounded-xl border border-[#232d45] bg-[#0d1424]/60 p-12 text-center">
-        <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-[#38bdf8]" />
+      <div className="flex flex-col items-center gap-7 py-20 text-center">
+        <div className="highlight-glow flex h-20 w-20 items-center justify-center rounded-full bg-[#38bdf8]/10">
+          <svg viewBox="0 0 24 24" fill="none" className="h-10 w-10 animate-spin text-[#38bdf8]">
+            <path
+              d="M12 2a10 10 0 010 20"
+              stroke="currentColor"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+            />
+          </svg>
+        </div>
         <p className="text-base text-[#8b97b0]">{progress}</p>
       </div>
     );
