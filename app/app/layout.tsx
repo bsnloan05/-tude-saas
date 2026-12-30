@@ -75,7 +75,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           d'écran, partage), sans gêner la navigation (pointer-events-none).
           Masqué sous lg où l'espace est trop restreint et où la barre
           mobile porte déjà le nom. */}
-      <span className="pointer-events-none fixed top-5 left-[17rem] z-20 hidden text-3xl font-extrabold tracking-tight drop-shadow-[0_0_20px_rgba(56,189,248,0.5)] lg:block">
+      <span className="pointer-events-none fixed top-3 left-[17rem] z-20 hidden text-5xl font-extrabold tracking-tight drop-shadow-[0_0_28px_rgba(56,189,248,0.55)] lg:block">
         <span className="bg-gradient-to-r from-[#3b82f6] via-[#38bdf8] to-[#22d3ee] bg-clip-text text-transparent">
           memoflash.io
         </span>
