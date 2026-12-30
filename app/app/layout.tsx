@@ -69,17 +69,6 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
   return (
     <div className={`${geistMono.variable} flex min-h-screen bg-[#070a12]`}>
-      {/* Repère de marque fixe en haut, juste après la bordure droite de la
-          barre latérale (donc dans la zone de contenu, pas dans la barre
-          elle-même) : visible en permanence sur grand écran (captures
-          d'écran, partage), sans gêner la navigation (pointer-events-none).
-          Masqué sous lg où l'espace est trop restreint et où la barre
-          mobile porte déjà le nom. */}
-      <span className="pointer-events-none fixed top-3 left-[17rem] z-20 hidden transform-gpu text-5xl font-extrabold tracking-tight drop-shadow-[0_0_28px_rgba(56,189,248,0.55)] lg:block">
-        <span className="bg-gradient-to-r from-[#3b82f6] via-[#38bdf8] to-[#22d3ee] bg-clip-text text-transparent">
-          memoflash.io
-        </span>
-      </span>
 
       <aside className="hidden w-60 shrink-0 flex-col border-r border-[#232d45] px-4 py-6 lg:flex">
         <div className="flex items-center gap-2 px-2">
@@ -189,6 +178,17 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
+        {/* Repère de marque en haut de la colonne de contenu : en flux normal
+            (pas fixe), donc il défile avec le reste de la page au lieu de
+            rester affiché en permanence. Visible seulement sur grand écran. */}
+        <div className="hidden px-6 pt-6 lg:block">
+          <span className="pointer-events-none text-5xl font-extrabold tracking-tight">
+            <span className="bg-gradient-to-r from-[#3b82f6] via-[#38bdf8] to-[#22d3ee] bg-clip-text text-transparent drop-shadow-[0_0_28px_rgba(56,189,248,0.55)]">
+              memoflash.io
+            </span>
+          </span>
+        </div>
+
         {/* Barre visible uniquement sur mobile/fenêtre étroite : la barre
             latérale est cachée en dessous de sm, donc on garde un accès au
             logo ici et la navigation dans la barre du bas. */}
