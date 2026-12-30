@@ -11,6 +11,12 @@ interface SetRow {
   count: number;
 }
 
+interface ExamSetRow {
+  id: string;
+  subject: string;
+  created_at: string;
+}
+
 function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString("fr-FR", {
     day: "numeric",
@@ -22,6 +28,7 @@ function formatDate(iso: string): string {
 export default function RevisionHubPage() {
   const [flashcardSets, setFlashcardSets] = useState<SetRow[] | null>(null);
   const [quizSets, setQuizSets] = useState<SetRow[] | null>(null);
+  const [examSets, setExamSets] = useState<ExamSetRow[] | null>(null);
 
   useEffect(() => {
     const supabase = createClient();
@@ -53,6 +60,11 @@ export default function RevisionHubPage() {
           })),
         );
       });
+    supabase
+      .from("exam_sets")
+      .select("id, subject, created_at")
+      .order("created_at", { ascending: false })
+      .then(({ data }) => setExamSets(data ?? []));
   }, []);
 
   return (
@@ -108,6 +120,20 @@ export default function RevisionHubPage() {
               Discute à voix haute avec une IA qui t&apos;explique ton cours.
             </span>
           </Link>
+          <Link
+            href="/app/revision/examens/new"
+            className="flex flex-col gap-4 rounded-xl border border-[#232d45] bg-[#0d1424]/60 p-10 transition-colors duration-150 hover:bg-[#121a30]"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" className="h-12 w-12 text-[#38bdf8]">
+              <path d="M8 3h5l5 5v12a1 1 0 01-1 1H8a1 1 0 01-1-1V4a1 1 0 011-1z" strokeLinecap="round" strokeLinejoin="round" />
+              <path d="M13 3v5h5" strokeLinecap="round" strokeLinejoin="round" />
+              <path d="M9.5 14.5l2 2 3.5-4" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <span className="text-2xl font-bold text-[#e7ecf5]">Examens</span>
+            <span className="text-base text-[#8b97b0]">
+              Un examen blanc complet généré à partir d&apos;une fiche, avec un objectif à atteindre.
+            </span>
+          </Link>
         </div>
 
         {flashcardSets && flashcardSets.length > 0 && (
@@ -151,6 +177,30 @@ export default function RevisionHubPage() {
                   </span>
                   <span className="shrink-0 text-xs text-[#6b7690]">
                     {set.count} questions · {formatDate(set.created_at)}
+                  </span>
+                </Link>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {examSets && examSets.length > 0 && (
+          <div className="mt-8">
+            <h2 className="mb-3 text-xs font-semibold tracking-wide text-[#6b7690] uppercase">
+              Mes examens
+            </h2>
+            <div className="flex flex-col gap-2">
+              {examSets.map((set) => (
+                <Link
+                  key={set.id}
+                  href={`/app/revision/examens/${set.id}`}
+                  className="flex items-center justify-between rounded-md border border-[#232d45] bg-[#0d1424]/60 px-4 py-3 transition-colors duration-150 hover:bg-[#121a30]"
+                >
+                  <span className="truncate text-sm font-medium text-[#e7ecf5]">
+                    {set.subject}
+                  </span>
+                  <span className="shrink-0 text-xs text-[#6b7690]">
+                    {formatDate(set.created_at)}
                   </span>
                 </Link>
               ))}
