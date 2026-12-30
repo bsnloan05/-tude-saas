@@ -69,11 +69,12 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
   return (
     <div className={`${geistMono.variable} flex min-h-screen bg-[#070a12]`}>
-      {/* Repère de marque fixe en haut à droite : visible en permanence sur
-          grand écran (captures d'écran, partage), sans gêner la navigation
-          (pointer-events-none). Masqué sous lg où l'espace est trop
-          restreint et où la barre mobile porte déjà le nom. */}
-      <span className="pointer-events-none fixed top-8 right-6 z-20 hidden text-7xl font-extrabold tracking-tight drop-shadow-[0_0_35px_rgba(56,189,248,0.65)] lg:block">
+      {/* Repère de marque fixe en haut à gauche, à côté du logo de la barre
+          latérale : visible en permanence sur grand écran (captures d'écran,
+          partage), sans gêner la navigation (pointer-events-none). Masqué
+          sous lg où l'espace est trop restreint et où la barre mobile porte
+          déjà le nom. */}
+      <span className="pointer-events-none fixed top-6 left-[9.5rem] z-20 hidden items-center text-lg leading-7 font-bold tracking-tight drop-shadow-[0_0_14px_rgba(56,189,248,0.45)] lg:block">
         <span className="bg-gradient-to-r from-[#3b82f6] via-[#38bdf8] to-[#22d3ee] bg-clip-text text-transparent">
           memoflash.io
         </span>
