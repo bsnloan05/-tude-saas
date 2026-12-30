@@ -447,7 +447,7 @@ export default function ExamCreate() {
         </div>
       )}
 
-      <div className="rounded-xl border border-[#232d45] bg-[#0d1424]/60 p-8">
+      <div>
         {stepHeader}
 
         {step === 1 && (
@@ -455,15 +455,15 @@ export default function ExamCreate() {
             <h2 className="mb-5 text-lg font-semibold text-[#e7ecf5]">
               Quelle matière concerne ton examen ?
             </h2>
-            <div className="flex flex-wrap gap-3">
+            <div className="flex flex-col gap-2.5">
               {[...SUBJECT_OPTIONS, OTHER_SUBJECT].map((preset) => (
                 <button
                   key={preset}
                   onClick={() => selectPreset(preset)}
-                  className={`rounded-full border px-5 py-2.5 text-base font-medium transition-colors duration-150 ${
+                  className={`rounded-md border px-5 py-3.5 text-left text-base font-medium transition-colors duration-150 ${
                     selectedPreset === preset
                       ? "border-[#2563eb] bg-[#2563eb]/20 text-[#e7ecf5]"
-                      : "border-[#2a3552] text-[#c3cbdc] hover:bg-[#1b2440]"
+                      : "border-[#2a3552] bg-[#0d1424]/60 text-[#c3cbdc] hover:bg-[#1b2440]"
                   }`}
                 >
                   {preset}
@@ -477,7 +477,7 @@ export default function ExamCreate() {
                 value={subject}
                 onChange={(event) => setSubject(event.target.value)}
                 placeholder="Précise ta matière..."
-                className="mt-4 w-full rounded-md border border-[#2a3552] bg-[#0b1120] px-4 py-3 text-base text-[#e7ecf5] placeholder:text-[#4a5574]"
+                className="mt-3 w-full rounded-md border border-[#2a3552] bg-[#0b1120] px-4 py-3 text-base text-[#e7ecf5] placeholder:text-[#4a5574]"
               />
             )}
           </>
