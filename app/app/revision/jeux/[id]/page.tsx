@@ -10,38 +10,43 @@ interface RunnerGate {
   options: [string, string, string];
   correctIndex: 0 | 1 | 2;
 }
-interface RunnerFact {
-  text: string;
-  correct: boolean;
-}
 interface GameData {
   title: string | null;
-  subject: string | null;
   sourceFicheId: string | null;
   gates: RunnerGate[];
-  facts: RunnerFact[];
   bestScore: number | null;
 }
 
 type Phase = "intro" | "playing" | "regenerating" | "gameover";
-type ItemKind = "coin" | "bomb" | "gate";
+type RunMode = "run" | "gate-wait" | "gate-boost";
+type ItemKind = "coin" | "obstacle";
 
 interface RunnerItem {
   id: number;
   kind: ItemKind;
-  lane: 0 | 1 | 2; // pour coin/bomb : la voie où se trouve l'objet
-  y: number; // 0 (haut) -> 100+ (hors écran après le joueur)
+  lane: 0 | 1 | 2;
+  y: number;
   resolved: boolean;
-  label: string;
-  gate?: RunnerGate;
 }
 
-const PLAYER_ROW = 86;
+interface Popup {
+  id: number;
+  lane: 0 | 1 | 2;
+  y: number;
+  text: string;
+  color: string;
+}
+
+const PLAYER_ROW = 84;
 const LANE_COUNT = 3;
-const START_SPEED = 0.028; // % de la hauteur par ms
-const SPEED_RAMP_PER_SEC = 0.00045;
-const START_SPAWN_MS = 1400;
-const MIN_SPAWN_MS = 650;
+const RUN_SPEED = 0.046; // % de hauteur par ms en vitesse de croisière
+const GATE_WAIT_SPEED = 0.006;
+const BOOST_SPEED = 0.072;
+const BOOST_MS = 900;
+const GATE_COUNTDOWN_MS = 7000;
+const SPAWN_MS = 850;
+const GATE_INTERVAL_MIN_MS = 6000;
+const GATE_INTERVAL_MAX_MS = 9500;
 const CHUNK_DELAY_MS = 60000;
 
 function shuffle<T>(arr: T[]): T[] {
@@ -65,26 +70,35 @@ export default function GamePracticePage() {
   const [lives, setLives] = useState(3);
   const [lane, setLane] = useState<0 | 1 | 2>(1);
   const [items, setItems] = useState<RunnerItem[]>([]);
-  const [activeGateId, setActiveGateId] = useState<number | null>(null);
+  const [popups, setPopups] = useState<Popup[]>([]);
+  const [runMode, setRunMode] = useState<RunMode>("run");
+  const [activeGate, setActiveGate] = useState<RunnerGate | null>(null);
+  const [gateProgress, setGateProgress] = useState(1);
+  const [hitFlash, setHitFlash] = useState(false);
   const [finalScore, setFinalScore] = useState(0);
   const [regenerateError, setRegenerateError] = useState("");
   const [regenerateProgress, setRegenerateProgress] = useState("");
 
   const laneRef = useRef<0 | 1 | 2>(1);
   const nextIdRef = useRef(0);
-  const factsQueueRef = useRef<RunnerFact[]>([]);
   const gatesQueueRef = useRef<RunnerGate[]>([]);
   const livesRef = useRef(3);
   const scoreRef = useRef(0);
-  const startTimeRef = useRef(0);
   const spawnTimerRef = useRef(0);
+  const runModeRef = useRef<RunMode>("run");
+  const gateTimeLeftRef = useRef(0);
+  const boostTimeLeftRef = useRef(0);
+  const nextGateInRef = useRef(7000);
+  const activeGateRef = useRef<RunnerGate | null>(null);
   const rafRef = useRef<number | null>(null);
+  const bgOffsetRef = useRef(0);
+  const [bgTick, setBgTick] = useState(0);
 
   const fetchGame = useCallback(() => {
     const supabase = createClient();
     return supabase
       .from("game_sets")
-      .select("title, source_fiche_id, gates, facts, best_score")
+      .select("title, source_fiche_id, gates, best_score")
       .eq("id", params.id)
       .single()
       .then(({ data, error }) => {
@@ -94,10 +108,8 @@ export default function GamePracticePage() {
         }
         setGame({
           title: data.title,
-          subject: null,
           sourceFicheId: data.source_fiche_id,
           gates: Array.isArray(data.gates) ? data.gates : [],
-          facts: Array.isArray(data.facts) ? data.facts : [],
           bestScore: data.best_score,
         });
       });
@@ -115,14 +127,6 @@ export default function GamePracticePage() {
     router.push("/app/revision");
   };
 
-  const nextFact = (): RunnerFact | null => {
-    if (factsQueueRef.current.length === 0) {
-      if (!game || game.facts.length === 0) return null;
-      factsQueueRef.current = shuffle(game.facts);
-    }
-    return factsQueueRef.current.shift() ?? null;
-  };
-
   const nextGate = (): RunnerGate | null => {
     if (gatesQueueRef.current.length === 0) {
       if (!game || game.gates.length === 0) return null;
@@ -132,34 +136,24 @@ export default function GamePracticePage() {
   };
 
   const spawnItem = () => {
-    const spawnGate = nextIdRef.current % 4 === 3;
     const id = nextIdRef.current++;
-
-    if (spawnGate) {
-      const gate = nextGate();
-      if (gate) {
-        setItems((prev) => [
-          ...prev,
-          { id, kind: "gate", lane: 1, y: -8, resolved: false, label: gate.question, gate },
-        ]);
-        return;
-      }
-    }
-
-    const fact = nextFact();
-    if (!fact) return;
+    const isCoin = Math.random() < 0.65;
     const randomLane = Math.floor(Math.random() * LANE_COUNT) as 0 | 1 | 2;
     setItems((prev) => [
       ...prev,
-      {
-        id,
-        kind: fact.correct ? "coin" : "bomb",
-        lane: randomLane,
-        y: -8,
-        resolved: false,
-        label: fact.text,
-      },
+      { id, kind: isCoin ? "coin" : "obstacle", lane: randomLane, y: -10, resolved: false },
     ]);
+  };
+
+  const spawnPopup = (lane: 0 | 1 | 2, text: string, color: string) => {
+    const id = nextIdRef.current++;
+    setPopups((prev) => [...prev, { id, lane, y: PLAYER_ROW, text, color }]);
+    setTimeout(() => setPopups((prev) => prev.filter((p) => p.id !== id)), 700);
+  };
+
+  const triggerHitFlash = () => {
+    setHitFlash(true);
+    setTimeout(() => setHitFlash(false), 180);
   };
 
   const endGame = useCallback(() => {
@@ -179,13 +173,54 @@ export default function GamePracticePage() {
     scoreRef.current = 0;
     livesRef.current = 3;
     setItems([]);
-    setActiveGateId(null);
+    setPopups([]);
+    setActiveGate(null);
+    activeGateRef.current = null;
+    runModeRef.current = "run";
+    setRunMode("run");
     nextIdRef.current = 0;
-    factsQueueRef.current = [];
     gatesQueueRef.current = [];
     spawnTimerRef.current = 0;
-    startTimeRef.current = performance.now();
+    nextGateInRef.current = 3500;
     setPhase("playing");
+  };
+
+  const beginGateWait = () => {
+    const gate = nextGate();
+    if (!gate) return;
+    activeGateRef.current = gate;
+    setActiveGate(gate);
+    runModeRef.current = "gate-wait";
+    setRunMode("gate-wait");
+    gateTimeLeftRef.current = GATE_COUNTDOWN_MS;
+    setGateProgress(1);
+  };
+
+  const resolveGate = () => {
+    const gate = activeGateRef.current;
+    if (gate) {
+      if (laneRef.current === gate.correctIndex) {
+        scoreRef.current += 25;
+        setScore(scoreRef.current);
+        spawnPopup(laneRef.current, "+25", "text-emerald-400");
+      } else {
+        livesRef.current -= 1;
+        setLives(livesRef.current);
+        spawnPopup(laneRef.current, "-1 vie", "text-red-400");
+        triggerHitFlash();
+      }
+    }
+    activeGateRef.current = null;
+    setActiveGate(null);
+    runModeRef.current = "gate-boost";
+    setRunMode("gate-boost");
+    boostTimeLeftRef.current = BOOST_MS;
+    nextGateInRef.current =
+      GATE_INTERVAL_MIN_MS + Math.random() * (GATE_INTERVAL_MAX_MS - GATE_INTERVAL_MIN_MS);
+
+    if (livesRef.current <= 0) {
+      requestAnimationFrame(() => endGame());
+    }
   };
 
   // Boucle de jeu.
@@ -195,16 +230,36 @@ export default function GamePracticePage() {
     let last = performance.now();
 
     const loop = (time: number) => {
-      const dt = time - last;
+      const dt = Math.min(48, time - last);
       last = time;
-      const elapsedSec = (time - startTimeRef.current) / 1000;
-      const speed = START_SPEED + elapsedSec * SPEED_RAMP_PER_SEC;
-      const spawnInterval = Math.max(MIN_SPAWN_MS, START_SPAWN_MS - elapsedSec * 25);
 
-      spawnTimerRef.current += dt;
-      if (spawnTimerRef.current >= spawnInterval) {
-        spawnTimerRef.current = 0;
-        spawnItem();
+      let speed = RUN_SPEED;
+      if (runModeRef.current === "gate-wait") {
+        speed = GATE_WAIT_SPEED;
+        gateTimeLeftRef.current -= dt;
+        setGateProgress(Math.max(0, gateTimeLeftRef.current / GATE_COUNTDOWN_MS));
+        if (gateTimeLeftRef.current <= 0) resolveGate();
+      } else if (runModeRef.current === "gate-boost") {
+        speed = BOOST_SPEED;
+        boostTimeLeftRef.current -= dt;
+        if (boostTimeLeftRef.current <= 0) {
+          runModeRef.current = "run";
+          setRunMode("run");
+        }
+      } else {
+        nextGateInRef.current -= dt;
+        if (nextGateInRef.current <= 0) beginGateWait();
+      }
+
+      bgOffsetRef.current = (bgOffsetRef.current + dt * speed * 3) % 200;
+      setBgTick(bgOffsetRef.current);
+
+      if (runModeRef.current === "run") {
+        spawnTimerRef.current += dt;
+        if (spawnTimerRef.current >= SPAWN_MS) {
+          spawnTimerRef.current = 0;
+          spawnItem();
+        }
       }
 
       setItems((prev) => {
@@ -215,40 +270,24 @@ export default function GamePracticePage() {
 
           if (!resolved && newY >= PLAYER_ROW) {
             resolved = true;
-            if (item.kind === "gate") {
-              setActiveGateId(null);
-              // Le portail couvre les 3 voies (item.lane vaut toujours 1) :
-              // on compare la voie du joueur à gate.correctIndex, pas à item.lane.
-              if (item.gate) {
-                if (laneRef.current === item.gate.correctIndex) {
-                  scoreRef.current += 20;
-                  setScore(scoreRef.current);
-                } else {
-                  livesRef.current -= 1;
-                  setLives(livesRef.current);
-                }
-              }
-            } else if (item.lane === laneRef.current) {
+            if (item.lane === laneRef.current) {
               if (item.kind === "coin") {
-                scoreRef.current += 10;
+                scoreRef.current += 5;
                 setScore(scoreRef.current);
+                spawnPopup(item.lane, "+5", "text-[#38bdf8]");
               } else {
                 livesRef.current -= 1;
                 setLives(livesRef.current);
+                spawnPopup(item.lane, "-1 vie", "text-red-400");
+                triggerHitFlash();
+                if (livesRef.current <= 0) {
+                  requestAnimationFrame(() => endGame());
+                }
               }
             }
-            if (livesRef.current <= 0) {
-              requestAnimationFrame(() => endGame());
-            }
           }
 
-          if (item.kind === "gate" && !resolved) {
-            setActiveGateId(item.id);
-          }
-
-          if (newY < 120) {
-            updated.push({ ...item, y: newY, resolved });
-          }
+          if (newY < 120) updated.push({ ...item, y: newY, resolved });
         }
         return updated;
       });
@@ -260,6 +299,7 @@ export default function GamePracticePage() {
     return () => {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, endGame]);
 
   // Contrôles clavier.
@@ -307,11 +347,7 @@ export default function GamePracticePage() {
       return;
     }
 
-    const basePayload = {
-      title: game.title,
-      sourceFicheId: game.sourceFicheId,
-      gameSetId: params.id,
-    };
+    const basePayload = { title: game.title, sourceFicheId: game.sourceFicheId, gameSetId: params.id };
 
     try {
       setRegenerateProgress("Génération d'un nouveau parcours...");
@@ -389,7 +425,7 @@ export default function GamePracticePage() {
   }
 
   const headerBar = (
-    <div className="mb-6 flex w-full max-w-3xl items-center justify-between">
+    <div className="mb-6 flex w-full max-w-2xl items-center justify-between">
       <Link href="/app/revision" className="text-base font-medium text-[#8b97b0] transition-colors hover:text-[#e7ecf5]">
         ← Révision
       </Link>
@@ -410,8 +446,9 @@ export default function GamePracticePage() {
         <div className="w-full max-w-2xl text-center">
           <h1 className="mb-2 text-3xl font-bold text-[#e7ecf5]">{game.title || "Jeu"}</h1>
           <p className="mb-8 text-base text-[#8b97b0]">
-            Cours dans la bonne voie ! Ramasse les 🪙 vraies, évite les 💣 fausses, et à chaque
-            portail choisis la voie avec la bonne réponse. ← → (ou A/D) pour changer de voie.
+            Cours dans la bonne voie, ramasse les pièces, évite les obstacles. À chaque portail, ça
+            ralentit : lis la question, place-toi dans la bonne voie avant que ça reparte. ← → (ou
+            A/D) pour changer de voie.
           </p>
           {game.bestScore !== null && (
             <p className="mb-8 text-sm text-[#6b7690]">Meilleur score : {game.bestScore}</p>
@@ -469,11 +506,20 @@ export default function GamePracticePage() {
   }
 
   // phase === "playing"
-  const activeGate = items.find((it) => it.id === activeGateId)?.gate;
+  void bgTick;
+  const laneCenter = (l: number) => (l + 0.5) * (100 / LANE_COUNT);
+  // Effet de profondeur simple : les objets grossissent et les voies
+  // convergent légèrement vers le haut, pour simuler une perspective.
+  const depthScale = (y: number) => 0.45 + Math.max(0, Math.min(1, y / 100)) * 0.85;
+  const converge = (x: number, y: number) => {
+    const t = Math.max(0, Math.min(1, y / 100));
+    const narrow = (1 - t) * 18; // jusqu'à 18% de resserrement vers l'horizon
+    return 50 + (x - 50) * (1 - narrow / 100);
+  };
 
   return (
     <div className="flex flex-col items-center px-4 py-8">
-      <div className="mb-4 flex w-full max-w-2xl items-center justify-between">
+      <div className="mb-3 flex w-full max-w-2xl items-center justify-between">
         <span className="text-2xl font-bold text-[#e7ecf5]">{score}</span>
         <span className="text-xl">
           {"❤️".repeat(Math.max(0, lives))}
@@ -481,58 +527,116 @@ export default function GamePracticePage() {
         </span>
       </div>
 
-      {activeGate && (
-        <div className="mb-3 grid w-full max-w-2xl grid-cols-3 gap-2 text-center text-sm font-medium text-[#c3cbdc]">
-          <p className="col-span-3 mb-1 text-base font-semibold text-[#e7ecf5]">
-            {activeGate.question}
-          </p>
-          {activeGate.options.map((opt, i) => (
-            <span
+      <div
+        className={`relative h-[62vh] w-full max-w-2xl overflow-hidden rounded-xl border transition-colors duration-150 ${
+          hitFlash ? "border-red-500" : "border-[#232d45]"
+        }`}
+        style={{
+          background:
+            "linear-gradient(to bottom, #0a0e1a 0%, #0f1630 55%, #16203f 100%)",
+        }}
+      >
+        {hitFlash && <div className="pointer-events-none absolute inset-0 z-30 bg-red-500/20" />}
+
+        {/* Lignes de vitesse défilantes (parallax). */}
+        <div
+          className="pointer-events-none absolute inset-0 opacity-30"
+          style={{
+            backgroundImage:
+              "repeating-linear-gradient(to bottom, transparent 0px, transparent 26px, rgba(56,189,248,0.25) 27px, transparent 28px)",
+            backgroundPositionY: `${bgOffsetRef.current}px`,
+          }}
+        />
+
+        {/* Route en trapèze (perspective). */}
+        <div
+          className="absolute inset-x-0 bottom-0 top-0"
+          style={{
+            clipPath: "polygon(18% 0%, 82% 0%, 100% 100%, 0% 100%)",
+            background: "linear-gradient(to bottom, #111a33 0%, #18213f 100%)",
+          }}
+        >
+          {[1, 2].map((i) => (
+            <div
               key={i}
-              className={`rounded-md border px-2 py-1.5 ${lane === i ? "border-[#2563eb] bg-[#2563eb]/20" : "border-[#2a3552]"}`}
-            >
-              {opt}
-            </span>
+              className="absolute top-0 bottom-0 w-px bg-[#2a3654]/70"
+              style={{ left: `${(i * 100) / 3}%` }}
+            />
           ))}
         </div>
-      )}
 
-      <div className="relative h-[60vh] w-full max-w-2xl overflow-hidden rounded-xl border border-[#232d45] bg-gradient-to-b from-[#0b1120] to-[#131b30]">
-        {[0, 1, 2].map((i) => (
-          <div
-            key={i}
-            className="absolute top-0 bottom-0 border-r border-dashed border-[#232d45]/60"
-            style={{ left: `${((i + 1) * 100) / 3}%` }}
-          />
-        ))}
+        {/* Bannière de portail. */}
+        {activeGate && (
+          <div className="absolute inset-x-0 top-0 z-20 bg-[#0b1120]/95 px-4 pt-3 pb-2 shadow-lg">
+            <div className="mb-2 h-1 w-full overflow-hidden rounded-full bg-[#232d45]">
+              <div
+                className="h-full rounded-full bg-[#38bdf8] transition-[width] duration-100"
+                style={{ width: `${gateProgress * 100}%` }}
+              />
+            </div>
+            <p className="text-center text-base font-semibold text-[#e7ecf5]">
+              {activeGate.question}
+            </p>
+            <div className="mt-2 grid grid-cols-3 gap-2 text-center text-sm font-medium">
+              {activeGate.options.map((opt, i) => (
+                <span
+                  key={i}
+                  className={`rounded-md border px-2 py-1.5 transition-colors ${
+                    lane === i
+                      ? "border-[#2563eb] bg-[#2563eb]/25 text-[#e7ecf5]"
+                      : "border-[#2a3552] text-[#8b97b0]"
+                  }`}
+                >
+                  {opt}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
 
         {items.map((item) => {
-          if (item.kind === "gate") {
-            return (
-              <div
-                key={item.id}
-                className="absolute inset-x-0 h-1 bg-[#38bdf8]/70"
-                style={{ top: `${item.y}%` }}
-              />
-            );
-          }
+          const scale = depthScale(item.y);
           return (
             <div
               key={item.id}
-              className="absolute flex -translate-x-1/2 flex-col items-center text-3xl"
-              style={{ left: `${((item.lane + 0.5) * 100) / 3}%`, top: `${item.y}%` }}
+              className="absolute flex items-center justify-center"
+              style={{
+                left: `${converge(laneCenter(item.lane), item.y)}%`,
+                top: `${item.y}%`,
+                transform: `translate(-50%, -50%) scale(${scale})`,
+                fontSize: "2rem",
+              }}
             >
-              {item.kind === "coin" ? "🪙" : "💣"}
-              <span className="max-w-20 text-center text-[10px] leading-tight text-[#8b97b0]">
-                {item.label}
-              </span>
+              {item.kind === "coin" ? (
+                <span className="inline-block animate-[spin_1.1s_linear_infinite]">🪙</span>
+              ) : (
+                <span>🚧</span>
+              )}
             </div>
           );
         })}
 
+        {popups.map((p) => (
+          <span
+            key={p.id}
+            className={`popup-float pointer-events-none absolute -translate-x-1/2 text-lg font-bold ${p.color}`}
+            style={{
+              left: `${converge(laneCenter(p.lane), p.y)}%`,
+              top: `${p.y}%`,
+            }}
+          >
+            {p.text}
+          </span>
+        ))}
+
+        {/* Personnage. */}
         <div
-          className="absolute flex -translate-x-1/2 items-center justify-center text-4xl transition-[left] duration-100"
-          style={{ left: `${((lane + 0.5) * 100) / 3}%`, top: `${PLAYER_ROW}%` }}
+          className="runner-bob absolute flex items-center justify-center text-5xl transition-[left] duration-150 ease-out"
+          style={{
+            left: `${converge(laneCenter(lane), PLAYER_ROW)}%`,
+            top: `${PLAYER_ROW}%`,
+            transform: "translate(-50%, -50%)",
+          }}
         >
           🏃
         </div>

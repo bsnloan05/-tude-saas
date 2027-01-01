@@ -17,14 +17,8 @@ export interface RunnerGate {
   correctIndex: 0 | 1 | 2;
 }
 
-export interface RunnerFact {
-  text: string;
-  correct: boolean;
-}
-
 export interface RunnerContent {
   gates: RunnerGate[];
-  facts: RunnerFact[];
 }
 
 export interface OpenQuestion {
@@ -252,25 +246,20 @@ export async function generateQuiz(text: string): Promise<QuizQuestion[]> {
   });
 }
 
-const RUNNER_SYSTEM_PROMPT = `Tu transformes des notes de cours en contenu pour un jeu de course sans fin à 3 voies (style "endless runner"), pour un étudiant.
+const RUNNER_SYSTEM_PROMPT = `Tu transformes des notes de cours en questions pour un jeu de course sans fin à 3 voies (style "endless runner"), pour un étudiant. À chaque question, le jeu ralentit et affiche la question avec 3 voies (une réponse par voie) : l'étudiant a quelques secondes pour se placer dans la bonne voie avant que ça réaccélère.
 
 Réponds UNIQUEMENT avec un objet JSON de la forme :
-{
-  "gates": [{"question": "...", "options": ["...", "...", "..."], "correctIndex": 0}, ...],
-  "facts": [{"text": "...", "correct": true}, ...]
-}
+{"gates": [{"question": "...", "options": ["...", "...", "..."], "correctIndex": 0}, ...]}
 
 Règles :
-- "gates" : exactement 8 questions, chacune avec EXACTEMENT 3 options courtes (quelques mots maximum, lisibles en un coup d'œil en pleine course), une seule correcte ("correctIndex" entre 0 et 2).
-- "facts" : exactement 16 affirmations courtes (une phrase brève) tirées des notes, la moitié vraies ("correct": true) et l'autre moitié fausses mais plausibles ("correct": false) — une erreur plausible sur un détail (date, chiffre, nom, définition légèrement inversée), jamais une absurdité évidente.
-- N'invente aucune information qui n'est pas dans les notes fournies (y compris pour les affirmations fausses : elles doivent être de fausses variantes d'un vrai fait du cours, pas du pur hors-sujet).
-- Texte très court partout : ça doit rester lisible en une fraction de seconde pendant une course.
+- Exactement 15 questions, chacune avec EXACTEMENT 3 options courtes (quelques mots maximum, lisibles d'un coup d'œil), une seule correcte ("correctIndex" entre 0 et 2).
+- N'invente aucune information qui n'est pas dans les notes fournies.
 - Écris dans la même langue que les notes fournies.`;
 
 export async function generateRunnerContent(text: string): Promise<RunnerContent> {
   const response = await groqClient.chat.completions.create({
     model: "openai/gpt-oss-120b",
-    max_tokens: maxOutputTokensFor(text, 2500, 5000),
+    max_tokens: maxOutputTokensFor(text, 2000, 4000),
     response_format: { type: "json_object" },
     messages: [
       { role: "system", content: RUNNER_SYSTEM_PROMPT },
@@ -298,14 +287,5 @@ export async function generateRunnerContent(text: string): Promise<RunnerContent
     },
   );
 
-  const facts = (Array.isArray(parsed.facts) ? parsed.facts : []).filter(
-    (f): f is RunnerFact =>
-      !!f &&
-      typeof f === "object" &&
-      typeof (f as RunnerFact).text === "string" &&
-      (f as RunnerFact).text.trim() !== "" &&
-      typeof (f as RunnerFact).correct === "boolean",
-  );
-
-  return { gates, facts };
+  return { gates };
 }

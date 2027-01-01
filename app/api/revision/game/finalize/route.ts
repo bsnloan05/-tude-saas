@@ -48,7 +48,7 @@ export async function POST(request: NextRequest) {
   try {
     const content = await generateRunnerContent(condensedChunks.join("\n\n---\n\n"));
 
-    if (content.gates.length === 0 && content.facts.length === 0) {
+    if (content.gates.length === 0) {
       return NextResponse.json(
         { error: "Impossible de générer un jeu à partir de ce contenu." },
         { status: 500 },
@@ -58,7 +58,7 @@ export async function POST(request: NextRequest) {
     if (gameSetId && typeof gameSetId === "string") {
       const { error: updateError } = await supabase
         .from("game_sets")
-        .update({ gates: content.gates, facts: content.facts })
+        .update({ gates: content.gates })
         .eq("id", gameSetId)
         .eq("user_id", user.id);
 
@@ -78,7 +78,6 @@ export async function POST(request: NextRequest) {
         title: title || null,
         source_fiche_id: sourceFicheId || null,
         gates: content.gates,
-        facts: content.facts,
       })
       .select("id")
       .single();

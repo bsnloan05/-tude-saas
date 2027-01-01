@@ -354,4 +354,35 @@ input[type="range"].slider-thumb-lg::-moz-range-thumb {
   cursor: pointer;
 }
 
+/* Jeu "Jeux" (course sans fin) : léger rebond du personnage qui court. */
+@keyframes runner-bob {
+  0%,
+  100% {
+    margin-top: 0px;
+  }
+  50% {
+    margin-top: -6px;
+  }
+}
+
+.runner-bob {
+  animation: runner-bob 350ms ease-in-out infinite;
+}
+
+/* Score/pénalité flottant qui s'estompe vers le haut au moment du contact. */
+@keyframes popup-float {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, -50%);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -150%);
+  }
+}
+
+.popup-float {
+  animation: popup-float 700ms ease-out forwards;
+}
+
 
