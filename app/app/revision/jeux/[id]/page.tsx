@@ -439,9 +439,22 @@ export default function GamePracticePage() {
     </div>
   );
 
+  void bgTick;
+  const laneCenter = (l: number) => (l + 0.5) * (100 / LANE_COUNT);
+  // Effet de profondeur simple : les objets grossissent et les voies
+  // convergent légèrement vers le haut, pour simuler une perspective.
+  const depthScale = (y: number) => 0.45 + Math.max(0, Math.min(1, y / 100)) * 0.85;
+  const converge = (x: number, y: number) => {
+    const t = Math.max(0, Math.min(1, y / 100));
+    const narrow = (1 - t) * 18; // jusqu'à 18% de resserrement vers l'horizon
+    return 50 + (x - 50) * (1 - narrow / 100);
+  };
+
+  let content: React.ReactNode;
+
   if (phase === "intro") {
-    return (
-      <div className="flex flex-col items-center px-4 py-12">
+    content = (
+      <>
         {headerBar}
         <div className="w-full max-w-2xl text-center">
           <h1 className="mb-2 text-3xl font-bold text-[#e7ecf5]">{game.title || "Jeu"}</h1>
@@ -460,26 +473,22 @@ export default function GamePracticePage() {
             Commencer à courir
           </button>
         </div>
-      </div>
+      </>
     );
-  }
-
-  if (phase === "regenerating") {
-    return (
-      <div className="flex flex-col items-center px-4 py-12">
+  } else if (phase === "regenerating") {
+    content = (
+      <>
         {headerBar}
         <div className="flex flex-col items-center gap-3 py-12 text-center">
           <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-[#38bdf8]" />
           <p className="text-base text-[#8b97b0]">{regenerateProgress}</p>
         </div>
-      </div>
+      </>
     );
-  }
-
-  if (phase === "gameover") {
+  } else if (phase === "gameover") {
     const best = Math.max(finalScore, game.bestScore ?? 0);
-    return (
-      <div className="flex flex-col items-center px-4 py-12">
+    content = (
+      <>
         {headerBar}
         <div className="w-full max-w-2xl text-center">
           <h1 className="mb-3 text-3xl font-bold text-[#e7ecf5]">Course terminée</h1>
@@ -501,161 +510,158 @@ export default function GamePracticePage() {
             </button>
           </div>
         </div>
+      </>
+    );
+  } else {
+    // phase === "playing"
+    content = (
+      <div className="flex h-full w-full max-w-md flex-col items-center">
+        <div className="mb-3 flex w-full items-center justify-between px-1">
+          <Link href="/app/revision" className="text-sm font-medium text-[#8b97b0] transition-colors hover:text-[#e7ecf5]">
+            ← Quitter
+          </Link>
+          <span className="text-2xl font-bold text-[#e7ecf5]">{score}</span>
+          <span className="text-xl">
+            {"❤️".repeat(Math.max(0, lives))}
+            {"🖤".repeat(Math.max(0, 3 - lives))}
+          </span>
+        </div>
+
+        <div
+          className={`relative w-full flex-1 overflow-hidden rounded-xl border transition-colors duration-150 ${
+            hitFlash ? "border-red-500" : "border-[#232d45]"
+          }`}
+          style={{
+            background: "linear-gradient(to bottom, #0a0e1a 0%, #0f1630 55%, #16203f 100%)",
+          }}
+        >
+          {hitFlash && <div className="pointer-events-none absolute inset-0 z-30 bg-red-500/20" />}
+
+          {/* Lignes de vitesse défilantes (parallax). */}
+          <div
+            className="pointer-events-none absolute inset-0 opacity-30"
+            style={{
+              backgroundImage:
+                "repeating-linear-gradient(to bottom, transparent 0px, transparent 26px, rgba(56,189,248,0.25) 27px, transparent 28px)",
+              backgroundPositionY: `${bgOffsetRef.current}px`,
+            }}
+          />
+
+          {/* Route en trapèze (perspective). */}
+          <div
+            className="absolute inset-x-0 bottom-0 top-0"
+            style={{
+              clipPath: "polygon(18% 0%, 82% 0%, 100% 100%, 0% 100%)",
+              background: "linear-gradient(to bottom, #111a33 0%, #18213f 100%)",
+            }}
+          >
+            {[1, 2].map((i) => (
+              <div
+                key={i}
+                className="absolute top-0 bottom-0 w-px bg-[#2a3654]/70"
+                style={{ left: `${(i * 100) / 3}%` }}
+              />
+            ))}
+          </div>
+
+          {/* Bannière de portail. */}
+          {activeGate && (
+            <div className="absolute inset-x-0 top-0 z-20 bg-[#0b1120]/95 px-4 pt-3 pb-2 shadow-lg">
+              <div className="mb-2 h-1 w-full overflow-hidden rounded-full bg-[#232d45]">
+                <div
+                  className="h-full rounded-full bg-[#38bdf8] transition-[width] duration-100"
+                  style={{ width: `${gateProgress * 100}%` }}
+                />
+              </div>
+              <p className="text-center text-base font-semibold text-[#e7ecf5]">
+                {activeGate.question}
+              </p>
+              <div className="mt-2 grid grid-cols-3 gap-2 text-center text-sm font-medium">
+                {activeGate.options.map((opt, i) => (
+                  <span
+                    key={i}
+                    className={`rounded-md border px-2 py-1.5 transition-colors ${
+                      lane === i
+                        ? "border-[#2563eb] bg-[#2563eb]/25 text-[#e7ecf5]"
+                        : "border-[#2a3552] text-[#8b97b0]"
+                    }`}
+                  >
+                    {opt}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {items.map((item) => {
+            const scale = depthScale(item.y);
+            return (
+              <div
+                key={item.id}
+                className="absolute flex items-center justify-center"
+                style={{
+                  left: `${converge(laneCenter(item.lane), item.y)}%`,
+                  top: `${item.y}%`,
+                  transform: `translate(-50%, -50%) scale(${scale})`,
+                  fontSize: "2rem",
+                }}
+              >
+                {item.kind === "coin" ? (
+                  <span className="inline-block animate-[spin_1.1s_linear_infinite]">🪙</span>
+                ) : (
+                  <span>🚧</span>
+                )}
+              </div>
+            );
+          })}
+
+          {popups.map((p) => (
+            <span
+              key={p.id}
+              className={`popup-float pointer-events-none absolute -translate-x-1/2 text-lg font-bold ${p.color}`}
+              style={{
+                left: `${converge(laneCenter(p.lane), p.y)}%`,
+                top: `${p.y}%`,
+              }}
+            >
+              {p.text}
+            </span>
+          ))}
+
+          {/* Personnage. */}
+          <div
+            className="runner-bob absolute flex items-center justify-center text-5xl transition-[left] duration-150 ease-out"
+            style={{
+              left: `${converge(laneCenter(lane), PLAYER_ROW)}%`,
+              top: `${PLAYER_ROW}%`,
+              transform: "translate(-50%, -50%)",
+            }}
+          >
+            🏃
+          </div>
+        </div>
+
+        <div className="mt-4 flex items-center gap-6 pb-2">
+          <button
+            onClick={() => moveLane(-1)}
+            className="flex h-14 w-14 items-center justify-center rounded-full border border-[#2a3552] text-2xl text-[#c3cbdc] transition-colors hover:bg-[#1b2440] active:scale-95"
+          >
+            ←
+          </button>
+          <button
+            onClick={() => moveLane(1)}
+            className="flex h-14 w-14 items-center justify-center rounded-full border border-[#2a3552] text-2xl text-[#c3cbdc] transition-colors hover:bg-[#1b2440] active:scale-95"
+          >
+            →
+          </button>
+        </div>
       </div>
     );
   }
 
-  // phase === "playing"
-  void bgTick;
-  const laneCenter = (l: number) => (l + 0.5) * (100 / LANE_COUNT);
-  // Effet de profondeur simple : les objets grossissent et les voies
-  // convergent légèrement vers le haut, pour simuler une perspective.
-  const depthScale = (y: number) => 0.45 + Math.max(0, Math.min(1, y / 100)) * 0.85;
-  const converge = (x: number, y: number) => {
-    const t = Math.max(0, Math.min(1, y / 100));
-    const narrow = (1 - t) * 18; // jusqu'à 18% de resserrement vers l'horizon
-    return 50 + (x - 50) * (1 - narrow / 100);
-  };
-
   return (
-    <div className="flex flex-col items-center px-4 py-8">
-      <div className="mb-3 flex w-full max-w-2xl items-center justify-between">
-        <span className="text-2xl font-bold text-[#e7ecf5]">{score}</span>
-        <span className="text-xl">
-          {"❤️".repeat(Math.max(0, lives))}
-          {"🖤".repeat(Math.max(0, 3 - lives))}
-        </span>
-      </div>
-
-      <div
-        className={`relative h-[62vh] w-full max-w-2xl overflow-hidden rounded-xl border transition-colors duration-150 ${
-          hitFlash ? "border-red-500" : "border-[#232d45]"
-        }`}
-        style={{
-          background:
-            "linear-gradient(to bottom, #0a0e1a 0%, #0f1630 55%, #16203f 100%)",
-        }}
-      >
-        {hitFlash && <div className="pointer-events-none absolute inset-0 z-30 bg-red-500/20" />}
-
-        {/* Lignes de vitesse défilantes (parallax). */}
-        <div
-          className="pointer-events-none absolute inset-0 opacity-30"
-          style={{
-            backgroundImage:
-              "repeating-linear-gradient(to bottom, transparent 0px, transparent 26px, rgba(56,189,248,0.25) 27px, transparent 28px)",
-            backgroundPositionY: `${bgOffsetRef.current}px`,
-          }}
-        />
-
-        {/* Route en trapèze (perspective). */}
-        <div
-          className="absolute inset-x-0 bottom-0 top-0"
-          style={{
-            clipPath: "polygon(18% 0%, 82% 0%, 100% 100%, 0% 100%)",
-            background: "linear-gradient(to bottom, #111a33 0%, #18213f 100%)",
-          }}
-        >
-          {[1, 2].map((i) => (
-            <div
-              key={i}
-              className="absolute top-0 bottom-0 w-px bg-[#2a3654]/70"
-              style={{ left: `${(i * 100) / 3}%` }}
-            />
-          ))}
-        </div>
-
-        {/* Bannière de portail. */}
-        {activeGate && (
-          <div className="absolute inset-x-0 top-0 z-20 bg-[#0b1120]/95 px-4 pt-3 pb-2 shadow-lg">
-            <div className="mb-2 h-1 w-full overflow-hidden rounded-full bg-[#232d45]">
-              <div
-                className="h-full rounded-full bg-[#38bdf8] transition-[width] duration-100"
-                style={{ width: `${gateProgress * 100}%` }}
-              />
-            </div>
-            <p className="text-center text-base font-semibold text-[#e7ecf5]">
-              {activeGate.question}
-            </p>
-            <div className="mt-2 grid grid-cols-3 gap-2 text-center text-sm font-medium">
-              {activeGate.options.map((opt, i) => (
-                <span
-                  key={i}
-                  className={`rounded-md border px-2 py-1.5 transition-colors ${
-                    lane === i
-                      ? "border-[#2563eb] bg-[#2563eb]/25 text-[#e7ecf5]"
-                      : "border-[#2a3552] text-[#8b97b0]"
-                  }`}
-                >
-                  {opt}
-                </span>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {items.map((item) => {
-          const scale = depthScale(item.y);
-          return (
-            <div
-              key={item.id}
-              className="absolute flex items-center justify-center"
-              style={{
-                left: `${converge(laneCenter(item.lane), item.y)}%`,
-                top: `${item.y}%`,
-                transform: `translate(-50%, -50%) scale(${scale})`,
-                fontSize: "2rem",
-              }}
-            >
-              {item.kind === "coin" ? (
-                <span className="inline-block animate-[spin_1.1s_linear_infinite]">🪙</span>
-              ) : (
-                <span>🚧</span>
-              )}
-            </div>
-          );
-        })}
-
-        {popups.map((p) => (
-          <span
-            key={p.id}
-            className={`popup-float pointer-events-none absolute -translate-x-1/2 text-lg font-bold ${p.color}`}
-            style={{
-              left: `${converge(laneCenter(p.lane), p.y)}%`,
-              top: `${p.y}%`,
-            }}
-          >
-            {p.text}
-          </span>
-        ))}
-
-        {/* Personnage. */}
-        <div
-          className="runner-bob absolute flex items-center justify-center text-5xl transition-[left] duration-150 ease-out"
-          style={{
-            left: `${converge(laneCenter(lane), PLAYER_ROW)}%`,
-            top: `${PLAYER_ROW}%`,
-            transform: "translate(-50%, -50%)",
-          }}
-        >
-          🏃
-        </div>
-      </div>
-
-      <div className="mt-6 flex items-center gap-6">
-        <button
-          onClick={() => moveLane(-1)}
-          className="flex h-14 w-14 items-center justify-center rounded-full border border-[#2a3552] text-2xl text-[#c3cbdc] transition-colors hover:bg-[#1b2440] active:scale-95"
-        >
-          ←
-        </button>
-        <button
-          onClick={() => moveLane(1)}
-          className="flex h-14 w-14 items-center justify-center rounded-full border border-[#2a3552] text-2xl text-[#c3cbdc] transition-colors hover:bg-[#1b2440] active:scale-95"
-        >
-          →
-        </button>
-      </div>
+    <div className="fixed inset-0 z-50 flex flex-col items-center overflow-y-auto bg-[#070a12] px-4 py-6">
+      {content}
     </div>
   );
 }
