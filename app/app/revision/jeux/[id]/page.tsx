@@ -632,6 +632,82 @@ export default function GamePracticePage() {
     </div>
   );
 
+  if (phase === "playing") {
+    return (
+      <div className="fixed inset-0 z-50 overflow-hidden bg-[#070a12]">
+        <div ref={mountRef} className="absolute inset-0" />
+
+        {hitFlash && <div className="pointer-events-none absolute inset-0 z-30 bg-red-500/25" />}
+
+        <div className="absolute inset-x-0 top-0 z-10 flex items-center justify-between px-5 pt-4">
+          <Link href="/app/revision" className="text-sm font-medium text-white/80 drop-shadow transition-colors hover:text-white">
+            ← Quitter
+          </Link>
+          <span className="text-3xl font-extrabold text-white drop-shadow-[0_2px_3px_rgba(0,0,0,0.5)]">
+            {score}
+          </span>
+          <span className="text-xl drop-shadow">
+            {"❤️".repeat(Math.max(0, lives))}
+            {"🖤".repeat(Math.max(0, 3 - lives))}
+          </span>
+        </div>
+
+        {activeGate && (
+          <div className="absolute inset-x-0 top-0 z-20 bg-[#0b1120]/95 px-4 pt-14 pb-3 shadow-lg">
+            <div className="mb-2 h-1 w-full overflow-hidden rounded-full bg-[#232d45]">
+              <div
+                className="h-full rounded-full bg-[#38bdf8] transition-[width] duration-100"
+                style={{ width: `${gateProgress * 100}%` }}
+              />
+            </div>
+            <p className="text-center text-base font-semibold text-[#e7ecf5]">
+              {activeGate.question}
+            </p>
+            <div className="mx-auto mt-2 grid max-w-xl grid-cols-3 gap-2 text-center text-sm font-medium">
+              {activeGate.options.map((opt, i) => (
+                <span
+                  key={i}
+                  className={`rounded-md border px-2 py-1.5 transition-colors ${
+                    lane === i
+                      ? "border-[#2563eb] bg-[#2563eb]/25 text-[#e7ecf5]"
+                      : "border-[#2a3552] bg-[#0b1120]/80 text-[#8b97b0]"
+                  }`}
+                >
+                  {opt}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {popups.map((p) => (
+          <span
+            key={p.id}
+            className="popup-float pointer-events-none absolute z-10 -translate-x-1/2 text-xl font-extrabold drop-shadow-[0_2px_2px_rgba(0,0,0,0.5)]"
+            style={{ left: p.x, top: p.y, color: p.color }}
+          >
+            {p.text}
+          </span>
+        ))}
+
+        <div className="absolute inset-x-0 bottom-8 z-10 flex items-center justify-center gap-6">
+          <button
+            onClick={() => moveLane(-1)}
+            className="flex h-14 w-14 items-center justify-center rounded-full border border-white/30 bg-black/20 text-2xl text-white backdrop-blur-sm transition-colors hover:bg-black/35 active:scale-95"
+          >
+            ←
+          </button>
+          <button
+            onClick={() => moveLane(1)}
+            className="flex h-14 w-14 items-center justify-center rounded-full border border-white/30 bg-black/20 text-2xl text-white backdrop-blur-sm transition-colors hover:bg-black/35 active:scale-95"
+          >
+            →
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   let content: React.ReactNode;
 
   if (phase === "intro") {
@@ -693,81 +769,6 @@ export default function GamePracticePage() {
           </div>
         </div>
       </>
-    );
-  } else {
-    // phase === "playing"
-    content = (
-      <div className="flex h-full w-full flex-col items-center">
-        <div className="mb-3 flex w-full max-w-xl items-center justify-between px-1">
-          <Link href="/app/revision" className="text-sm font-medium text-[#8b97b0] transition-colors hover:text-[#e7ecf5]">
-            ← Quitter
-          </Link>
-          <span className="text-2xl font-bold text-[#e7ecf5]">{score}</span>
-          <span className="text-xl">
-            {"❤️".repeat(Math.max(0, lives))}
-            {"🖤".repeat(Math.max(0, 3 - lives))}
-          </span>
-        </div>
-
-        <div className="relative w-full max-w-xl flex-1 overflow-hidden rounded-xl">
-          <div ref={mountRef} className="absolute inset-0" />
-
-          {hitFlash && <div className="pointer-events-none absolute inset-0 z-30 bg-red-500/25" />}
-
-          {activeGate && (
-            <div className="absolute inset-x-0 top-0 z-20 bg-[#0b1120]/95 px-4 pt-3 pb-2 shadow-lg">
-              <div className="mb-2 h-1 w-full overflow-hidden rounded-full bg-[#232d45]">
-                <div
-                  className="h-full rounded-full bg-[#38bdf8] transition-[width] duration-100"
-                  style={{ width: `${gateProgress * 100}%` }}
-                />
-              </div>
-              <p className="text-center text-base font-semibold text-[#e7ecf5]">
-                {activeGate.question}
-              </p>
-              <div className="mt-2 grid grid-cols-3 gap-2 text-center text-sm font-medium">
-                {activeGate.options.map((opt, i) => (
-                  <span
-                    key={i}
-                    className={`rounded-md border px-2 py-1.5 transition-colors ${
-                      lane === i
-                        ? "border-[#2563eb] bg-[#2563eb]/25 text-[#e7ecf5]"
-                        : "border-[#2a3552] bg-[#0b1120]/80 text-[#8b97b0]"
-                    }`}
-                  >
-                    {opt}
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {popups.map((p) => (
-            <span
-              key={p.id}
-              className="popup-float pointer-events-none absolute -translate-x-1/2 text-xl font-extrabold drop-shadow-[0_2px_2px_rgba(0,0,0,0.5)]"
-              style={{ left: p.x, top: p.y, color: p.color }}
-            >
-              {p.text}
-            </span>
-          ))}
-        </div>
-
-        <div className="mt-4 flex items-center gap-6 pb-2">
-          <button
-            onClick={() => moveLane(-1)}
-            className="flex h-14 w-14 items-center justify-center rounded-full border border-[#2a3552] text-2xl text-[#c3cbdc] transition-colors hover:bg-[#1b2440] active:scale-95"
-          >
-            ←
-          </button>
-          <button
-            onClick={() => moveLane(1)}
-            className="flex h-14 w-14 items-center justify-center rounded-full border border-[#2a3552] text-2xl text-[#c3cbdc] transition-colors hover:bg-[#1b2440] active:scale-95"
-          >
-            →
-          </button>
-        </div>
-      </div>
     );
   }
 
