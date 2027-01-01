@@ -11,6 +11,22 @@ export interface QuizQuestion {
   correctIndex: number;
 }
 
+export interface RunnerGate {
+  question: string;
+  options: [string, string, string];
+  correctIndex: 0 | 1 | 2;
+}
+
+export interface RunnerFact {
+  text: string;
+  correct: boolean;
+}
+
+export interface RunnerContent {
+  gates: RunnerGate[];
+  facts: RunnerFact[];
+}
+
 export interface OpenQuestion {
   question: string;
   idealAnswer: string;
@@ -234,4 +250,62 @@ export async function generateQuiz(text: string): Promise<QuizQuestion[]> {
       item.correctIndex <= 3
     );
   });
+}
+
+const RUNNER_SYSTEM_PROMPT = `Tu transformes des notes de cours en contenu pour un jeu de course sans fin à 3 voies (style "endless runner"), pour un étudiant.
+
+Réponds UNIQUEMENT avec un objet JSON de la forme :
+{
+  "gates": [{"question": "...", "options": ["...", "...", "..."], "correctIndex": 0}, ...],
+  "facts": [{"text": "...", "correct": true}, ...]
+}
+
+Règles :
+- "gates" : exactement 8 questions, chacune avec EXACTEMENT 3 options courtes (quelques mots maximum, lisibles en un coup d'œil en pleine course), une seule correcte ("correctIndex" entre 0 et 2).
+- "facts" : exactement 16 affirmations courtes (une phrase brève) tirées des notes, la moitié vraies ("correct": true) et l'autre moitié fausses mais plausibles ("correct": false) — une erreur plausible sur un détail (date, chiffre, nom, définition légèrement inversée), jamais une absurdité évidente.
+- N'invente aucune information qui n'est pas dans les notes fournies (y compris pour les affirmations fausses : elles doivent être de fausses variantes d'un vrai fait du cours, pas du pur hors-sujet).
+- Texte très court partout : ça doit rester lisible en une fraction de seconde pendant une course.
+- Écris dans la même langue que les notes fournies.`;
+
+export async function generateRunnerContent(text: string): Promise<RunnerContent> {
+  const response = await groqClient.chat.completions.create({
+    model: "openai/gpt-oss-120b",
+    max_tokens: maxOutputTokensFor(text, 2500, 5000),
+    response_format: { type: "json_object" },
+    messages: [
+      { role: "system", content: RUNNER_SYSTEM_PROMPT },
+      { role: "user", content: text },
+    ],
+  });
+
+  const raw = response.choices[0]?.message?.content ?? "{}";
+  const parsed = extractJsonObject(raw) as Partial<RunnerContent>;
+
+  const gates = (Array.isArray(parsed.gates) ? parsed.gates : []).filter(
+    (g): g is RunnerGate => {
+      if (!g || typeof g !== "object") return false;
+      const item = g as RunnerGate;
+      return (
+        typeof item.question === "string" &&
+        item.question.trim() !== "" &&
+        Array.isArray(item.options) &&
+        item.options.length === 3 &&
+        item.options.every((o) => typeof o === "string" && o.trim() !== "") &&
+        Number.isInteger(item.correctIndex) &&
+        item.correctIndex >= 0 &&
+        item.correctIndex <= 2
+      );
+    },
+  );
+
+  const facts = (Array.isArray(parsed.facts) ? parsed.facts : []).filter(
+    (f): f is RunnerFact =>
+      !!f &&
+      typeof f === "object" &&
+      typeof (f as RunnerFact).text === "string" &&
+      (f as RunnerFact).text.trim() !== "" &&
+      typeof (f as RunnerFact).correct === "boolean",
+  );
+
+  return { gates, facts };
 }
