@@ -45,6 +45,7 @@ const LANE_X: [number, number, number] = [-LANE_WIDTH, 0, LANE_WIDTH];
 const SPAWN_Z = -42;
 const PLAYER_Z = 0;
 const DESPAWN_Z = 5;
+const GATE_Z = -20;
 
 const RUN_SPEED = 0.013; // unités/ms en vitesse de croisière
 const GATE_WAIT_SPEED = 0.0018;
@@ -129,6 +130,67 @@ function buildPlayer(): THREE.Group {
   return group;
 }
 
+function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+  const words = text.split(" ");
+  const lines: string[] = [];
+  let current = "";
+  for (const word of words) {
+    const test = current ? `${current} ${word}` : word;
+    if (ctx.measureText(test).width > maxWidth && current) {
+      lines.push(current);
+      current = word;
+    } else {
+      current = test;
+    }
+  }
+  if (current) lines.push(current);
+  return lines;
+}
+
+function makeTextTexture(text: string): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 192;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "#151a2e";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "bold 46px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const lines = wrapLines(ctx, text, canvas.width - 50).slice(0, 2);
+  const lineHeight = 54;
+  const startY = canvas.height / 2 - ((lines.length - 1) * lineHeight) / 2;
+  lines.forEach((line, i) => ctx.fillText(line, canvas.width / 2, startY + i * lineHeight));
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.needsUpdate = true;
+  return texture;
+}
+
+interface DoorHandle {
+  group: THREE.Group;
+  pillarMat: THREE.MeshStandardMaterial;
+}
+
+function buildDoor(text: string): DoorHandle {
+  const group = new THREE.Group();
+  const pillarMat = new THREE.MeshStandardMaterial({ color: "#8b7cc9", roughness: 0.55 });
+  const halfWidth = LANE_WIDTH * 0.42;
+  const pillarGeo = new THREE.BoxGeometry(0.2, 2.5, 0.2);
+  const left = new THREE.Mesh(pillarGeo, pillarMat);
+  left.position.set(-halfWidth, 1.25, 0);
+  const right = new THREE.Mesh(pillarGeo, pillarMat);
+  right.position.set(halfWidth, 1.25, 0);
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(halfWidth * 2 + 0.2, 0.22, 0.22), pillarMat);
+  beam.position.set(0, 2.5, 0);
+  const plateTexture = makeTextTexture(text);
+  const plateMat = new THREE.MeshBasicMaterial({ map: plateTexture });
+  const plate = new THREE.Mesh(new THREE.PlaneGeometry(halfWidth * 1.85, (halfWidth * 1.85 * 192) / 512), plateMat);
+  plate.position.set(0, 2.05, 0.12);
+  group.add(left, right, beam, plate);
+  return { group, pillarMat };
+}
+
 export default function GamePracticePage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
@@ -161,6 +223,7 @@ export default function GamePracticePage() {
   const nextGateInRef = useRef(3500);
   const activeGateRef = useRef<RunnerGate | null>(null);
   const itemsRef = useRef<RunnerItem[]>([]);
+  const doorsRef = useRef<{ lane: 0 | 1 | 2; handle: DoorHandle; z: number }[]>([]);
   const rafRef = useRef<number | null>(null);
 
   const fetchGame = useCallback(() => {
@@ -246,10 +309,11 @@ export default function GamePracticePage() {
     spawnTimerRef.current = 0;
     nextGateInRef.current = 3500;
     itemsRef.current = [];
+    doorsRef.current = [];
     setPhase("playing");
   };
 
-  const beginGateWait = () => {
+  const beginGateWait = (scene: THREE.Scene) => {
     const gate = nextGate();
     if (!gate) return;
     activeGateRef.current = gate;
@@ -257,6 +321,16 @@ export default function GamePracticePage() {
     runModeRef.current = "gate-wait";
     gateTimeLeftRef.current = GATE_COUNTDOWN_MS;
     setGateProgress(1);
+
+    doorsRef.current.forEach((d) => {
+      scene.remove(d.handle.group);
+    });
+    doorsRef.current = ([0, 1, 2] as const).map((laneIndex) => {
+      const handle = buildDoor(gate.options[laneIndex]);
+      handle.group.position.set(LANE_X[laneIndex], 0, GATE_Z);
+      scene.add(handle.group);
+      return { lane: laneIndex, handle, z: GATE_Z };
+    });
   };
 
   const resolveGate = (scene: THREE.Scene, camera: THREE.Camera, container: HTMLDivElement) => {
@@ -398,7 +472,7 @@ export default function GamePracticePage() {
         if (boostTimeLeftRef.current <= 0) runModeRef.current = "run";
       } else {
         nextGateInRef.current -= dt;
-        if (nextGateInRef.current <= 0) beginGateWait();
+        if (nextGateInRef.current <= 0) beginGateWait(scene);
       }
 
       if (runModeRef.current === "run") {
@@ -416,6 +490,22 @@ export default function GamePracticePage() {
         d.mesh.position.z += distance;
         if (d.mesh.position.z > 6) d.mesh.position.z -= decorCount * 6.4;
       }
+
+      // Portes du portail en cours : avancent avec le joueur, se colorent
+      // pour indiquer la voie actuellement choisie, disparaissent une fois
+      // qu'on les a traversées.
+      const remainingDoors: typeof doorsRef.current = [];
+      for (const d of doorsRef.current) {
+        d.z += distance;
+        d.handle.group.position.z = d.z;
+        d.handle.pillarMat.color.set(d.lane === laneRef.current ? "#38bdf8" : "#8b7cc9");
+        if (d.z > DESPAWN_Z) {
+          scene.remove(d.handle.group);
+          continue;
+        }
+        remainingDoors.push(d);
+      }
+      doorsRef.current = remainingDoors;
 
       // Objets (pièces / obstacles).
       const remaining: RunnerItem[] = [];
@@ -510,11 +600,6 @@ export default function GamePracticePage() {
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
   }, [phase]);
-
-  const moveLane = (direction: -1 | 1) => {
-    laneRef.current = Math.max(0, Math.min(2, laneRef.current + direction)) as 0 | 1 | 2;
-    setLane(laneRef.current);
-  };
 
   const continueWithNewGame = async () => {
     if (!game) return;
@@ -663,20 +748,6 @@ export default function GamePracticePage() {
             <p className="text-center text-base font-semibold text-[#e7ecf5]">
               {activeGate.question}
             </p>
-            <div className="mx-auto mt-2 grid max-w-xl grid-cols-3 gap-2 text-center text-sm font-medium">
-              {activeGate.options.map((opt, i) => (
-                <span
-                  key={i}
-                  className={`rounded-md border px-2 py-1.5 transition-colors ${
-                    lane === i
-                      ? "border-[#2563eb] bg-[#2563eb]/25 text-[#e7ecf5]"
-                      : "border-[#2a3552] bg-[#0b1120]/80 text-[#8b97b0]"
-                  }`}
-                >
-                  {opt}
-                </span>
-              ))}
-            </div>
           </div>
         )}
 
@@ -689,21 +760,6 @@ export default function GamePracticePage() {
             {p.text}
           </span>
         ))}
-
-        <div className="absolute inset-x-0 bottom-8 z-10 flex items-center justify-center gap-6">
-          <button
-            onClick={() => moveLane(-1)}
-            className="flex h-14 w-14 items-center justify-center rounded-full border border-white/30 bg-black/20 text-2xl text-white backdrop-blur-sm transition-colors hover:bg-black/35 active:scale-95"
-          >
-            ←
-          </button>
-          <button
-            onClick={() => moveLane(1)}
-            className="flex h-14 w-14 items-center justify-center rounded-full border border-white/30 bg-black/20 text-2xl text-white backdrop-blur-sm transition-colors hover:bg-black/35 active:scale-95"
-          >
-            →
-          </button>
-        </div>
       </div>
     );
   }
