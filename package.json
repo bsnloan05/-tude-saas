@@ -24,6 +24,7 @@
     "react-dom": "19.2.8",
     "react-markdown": "^10.1.0",
     "stripe": "^22.6.2",
+    "three": "^0.188.0",
     "unpdf": "^1.8.1"
   },
   "devDependencies": {
@@ -31,6 +32,7 @@
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@types/three": "^0.188.0",
     "eslint": "^9",
     "eslint-config-next": "16.3.5",
     "tailwindcss": "^4",

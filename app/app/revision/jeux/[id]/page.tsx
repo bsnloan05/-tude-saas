@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
+import * as THREE from "three";
 import { createClient } from "@/lib/supabase/client";
 
 interface RunnerGate {
@@ -25,26 +26,32 @@ interface RunnerItem {
   id: number;
   kind: ItemKind;
   lane: 0 | 1 | 2;
-  y: number;
+  z: number;
   resolved: boolean;
+  mesh: THREE.Object3D;
 }
 
 interface Popup {
   id: number;
-  lane: 0 | 1 | 2;
+  x: number;
   y: number;
   text: string;
   color: string;
 }
 
-const PLAYER_ROW = 84;
 const LANE_COUNT = 3;
-const RUN_SPEED = 0.046; // % de hauteur par ms en vitesse de croisière
-const GATE_WAIT_SPEED = 0.006;
-const BOOST_SPEED = 0.072;
+const LANE_WIDTH = 2.4;
+const LANE_X: [number, number, number] = [-LANE_WIDTH, 0, LANE_WIDTH];
+const SPAWN_Z = -42;
+const PLAYER_Z = 0;
+const DESPAWN_Z = 5;
+
+const RUN_SPEED = 0.013; // unités/ms en vitesse de croisière
+const GATE_WAIT_SPEED = 0.0018;
+const BOOST_SPEED = 0.021;
 const BOOST_MS = 900;
 const GATE_COUNTDOWN_MS = 7000;
-const SPAWN_MS = 850;
+const SPAWN_MS = 900;
 const GATE_INTERVAL_MIN_MS = 6000;
 const GATE_INTERVAL_MAX_MS = 9500;
 const CHUNK_DELAY_MS = 60000;
@@ -58,6 +65,70 @@ function shuffle<T>(arr: T[]): T[] {
   return copy;
 }
 
+// Décor (cactus / piles de livres) de chaque côté de la route, purement
+// visuel : recyclé en boucle, jamais lié à la logique de jeu.
+function buildCactus(): THREE.Group {
+  const group = new THREE.Group();
+  const trunkMat = new THREE.MeshStandardMaterial({ color: "#3fae5c", roughness: 0.7 });
+  const potMat = new THREE.MeshStandardMaterial({ color: "#c6672f", roughness: 0.8 });
+  const trunk = new THREE.Mesh(new THREE.CapsuleGeometry(0.28, 0.9, 4, 8), trunkMat);
+  trunk.position.y = 0.95;
+  const armGeo = new THREE.CapsuleGeometry(0.16, 0.45, 4, 8);
+  const armL = new THREE.Mesh(armGeo, trunkMat);
+  armL.position.set(-0.32, 1.05, 0);
+  armL.rotation.z = Math.PI / 5;
+  const armR = new THREE.Mesh(armGeo, trunkMat);
+  armR.position.set(0.32, 1.2, 0);
+  armR.rotation.z = -Math.PI / 5;
+  const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.3, 0.4, 10), potMat);
+  pot.position.y = 0.2;
+  group.add(trunk, armL, armR, pot);
+  return group;
+}
+
+function buildBookStack(): THREE.Group {
+  const group = new THREE.Group();
+  const colors = ["#e0566f", "#f2b33d", "#4f8fe0"];
+  let y = 0.08;
+  for (let i = 0; i < 3; i++) {
+    const mat = new THREE.MeshStandardMaterial({ color: colors[i % colors.length], roughness: 0.6 });
+    const book = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.16, 0.65), mat);
+    book.position.set((Math.random() - 0.5) * 0.06, y, (Math.random() - 0.5) * 0.06);
+    group.add(book);
+    y += 0.17;
+  }
+  return group;
+}
+
+function buildPlayer(): THREE.Group {
+  const group = new THREE.Group();
+  const bodyMat = new THREE.MeshStandardMaterial({ color: "#ff8a3d", roughness: 0.55 });
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.55, 24, 20), bodyMat);
+  body.scale.set(1, 0.92, 1.08);
+  body.position.y = 0.58;
+  body.name = "body";
+  const earMat = new THREE.MeshStandardMaterial({ color: "#ff8a3d", roughness: 0.55 });
+  const earGeo = new THREE.SphereGeometry(0.16, 12, 10);
+  const earL = new THREE.Mesh(earGeo, earMat);
+  earL.position.set(-0.32, 1.05, 0.05);
+  const earR = new THREE.Mesh(earGeo, earMat);
+  earR.position.set(0.32, 1.05, 0.05);
+  const eyeWhiteGeo = new THREE.SphereGeometry(0.13, 12, 10);
+  const eyeWhiteMat = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.3 });
+  const eyeL = new THREE.Mesh(eyeWhiteGeo, eyeWhiteMat);
+  eyeL.position.set(-0.2, 0.68, 0.48);
+  const eyeR = new THREE.Mesh(eyeWhiteGeo, eyeWhiteMat);
+  eyeR.position.set(0.2, 0.68, 0.48);
+  const pupilGeo = new THREE.SphereGeometry(0.06, 10, 8);
+  const pupilMat = new THREE.MeshStandardMaterial({ color: "#1a1a2e" });
+  const pupilL = new THREE.Mesh(pupilGeo, pupilMat);
+  pupilL.position.set(-0.2, 0.68, 0.58);
+  const pupilR = new THREE.Mesh(pupilGeo, pupilMat);
+  pupilR.position.set(0.2, 0.68, 0.58);
+  group.add(body, earL, earR, eyeL, eyeR, pupilL, pupilR);
+  return group;
+}
+
 export default function GamePracticePage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
@@ -69,9 +140,7 @@ export default function GamePracticePage() {
   const [score, setScore] = useState(0);
   const [lives, setLives] = useState(3);
   const [lane, setLane] = useState<0 | 1 | 2>(1);
-  const [items, setItems] = useState<RunnerItem[]>([]);
   const [popups, setPopups] = useState<Popup[]>([]);
-  const [runMode, setRunMode] = useState<RunMode>("run");
   const [activeGate, setActiveGate] = useState<RunnerGate | null>(null);
   const [gateProgress, setGateProgress] = useState(1);
   const [hitFlash, setHitFlash] = useState(false);
@@ -79,6 +148,7 @@ export default function GamePracticePage() {
   const [regenerateError, setRegenerateError] = useState("");
   const [regenerateProgress, setRegenerateProgress] = useState("");
 
+  const mountRef = useRef<HTMLDivElement | null>(null);
   const laneRef = useRef<0 | 1 | 2>(1);
   const nextIdRef = useRef(0);
   const gatesQueueRef = useRef<RunnerGate[]>([]);
@@ -88,11 +158,10 @@ export default function GamePracticePage() {
   const runModeRef = useRef<RunMode>("run");
   const gateTimeLeftRef = useRef(0);
   const boostTimeLeftRef = useRef(0);
-  const nextGateInRef = useRef(7000);
+  const nextGateInRef = useRef(3500);
   const activeGateRef = useRef<RunnerGate | null>(null);
+  const itemsRef = useRef<RunnerItem[]>([]);
   const rafRef = useRef<number | null>(null);
-  const bgOffsetRef = useRef(0);
-  const [bgTick, setBgTick] = useState(0);
 
   const fetchGame = useCallback(() => {
     const supabase = createClient();
@@ -135,20 +204,16 @@ export default function GamePracticePage() {
     return gatesQueueRef.current.shift() ?? null;
   };
 
-  const spawnItem = () => {
+  const spawnPopup = (laneIndex: 0 | 1 | 2, text: string, color: string, scene: THREE.Scene, camera: THREE.Camera, container: HTMLDivElement) => {
+    const worldPos = new THREE.Vector3(LANE_X[laneIndex], 1.1, PLAYER_Z);
+    const projected = worldPos.clone().project(camera);
+    const rect = container.getBoundingClientRect();
+    const x = ((projected.x + 1) / 2) * rect.width;
+    const y = ((1 - projected.y) / 2) * rect.height;
     const id = nextIdRef.current++;
-    const isCoin = Math.random() < 0.65;
-    const randomLane = Math.floor(Math.random() * LANE_COUNT) as 0 | 1 | 2;
-    setItems((prev) => [
-      ...prev,
-      { id, kind: isCoin ? "coin" : "obstacle", lane: randomLane, y: -10, resolved: false },
-    ]);
-  };
-
-  const spawnPopup = (lane: 0 | 1 | 2, text: string, color: string) => {
-    const id = nextIdRef.current++;
-    setPopups((prev) => [...prev, { id, lane, y: PLAYER_ROW, text, color }]);
+    setPopups((prev) => [...prev, { id, x, y, text, color }]);
     setTimeout(() => setPopups((prev) => prev.filter((p) => p.id !== id)), 700);
+    void scene;
   };
 
   const triggerHitFlash = () => {
@@ -172,16 +237,15 @@ export default function GamePracticePage() {
     laneRef.current = 1;
     scoreRef.current = 0;
     livesRef.current = 3;
-    setItems([]);
     setPopups([]);
     setActiveGate(null);
     activeGateRef.current = null;
     runModeRef.current = "run";
-    setRunMode("run");
     nextIdRef.current = 0;
     gatesQueueRef.current = [];
     spawnTimerRef.current = 0;
     nextGateInRef.current = 3500;
+    itemsRef.current = [];
     setPhase("playing");
   };
 
@@ -191,29 +255,27 @@ export default function GamePracticePage() {
     activeGateRef.current = gate;
     setActiveGate(gate);
     runModeRef.current = "gate-wait";
-    setRunMode("gate-wait");
     gateTimeLeftRef.current = GATE_COUNTDOWN_MS;
     setGateProgress(1);
   };
 
-  const resolveGate = () => {
+  const resolveGate = (scene: THREE.Scene, camera: THREE.Camera, container: HTMLDivElement) => {
     const gate = activeGateRef.current;
     if (gate) {
       if (laneRef.current === gate.correctIndex) {
         scoreRef.current += 25;
         setScore(scoreRef.current);
-        spawnPopup(laneRef.current, "+25", "text-emerald-400");
+        spawnPopup(laneRef.current, "+25", "#34d399", scene, camera, container);
       } else {
         livesRef.current -= 1;
         setLives(livesRef.current);
-        spawnPopup(laneRef.current, "-1 vie", "text-red-400");
+        spawnPopup(laneRef.current, "-1 vie", "#f87171", scene, camera, container);
         triggerHitFlash();
       }
     }
     activeGateRef.current = null;
     setActiveGate(null);
     runModeRef.current = "gate-boost";
-    setRunMode("gate-boost");
     boostTimeLeftRef.current = BOOST_MS;
     nextGateInRef.current =
       GATE_INTERVAL_MIN_MS + Math.random() * (GATE_INTERVAL_MAX_MS - GATE_INTERVAL_MIN_MS);
@@ -223,11 +285,102 @@ export default function GamePracticePage() {
     }
   };
 
-  // Boucle de jeu.
+  // Scène 3D + boucle de jeu.
   useEffect(() => {
-    if (phase !== "playing") return;
+    if (phase !== "playing" || !mountRef.current) return;
+    const container = mountRef.current;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color("#cfe6fb");
+    scene.fog = new THREE.Fog("#cfe6fb", 18, 40);
+
+    const camera = new THREE.PerspectiveCamera(58, container.clientWidth / container.clientHeight, 0.1, 100);
+    camera.position.set(0, 4.3, 6.6);
+    camera.lookAt(0, 1.1, -10);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(container.clientWidth, container.clientHeight);
+    container.appendChild(renderer.domElement);
+
+    scene.add(new THREE.HemisphereLight("#ffffff", "#e8c28a", 0.9));
+    const sun = new THREE.DirectionalLight("#ffffff", 0.9);
+    sun.position.set(3, 6, 4);
+    scene.add(sun);
+
+    // Sol (sable) + route (3 voies).
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(40, 200),
+      new THREE.MeshStandardMaterial({ color: "#e8c28a", roughness: 1 }),
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.set(0, -0.01, -70);
+    scene.add(ground);
+
+    const road = new THREE.Mesh(
+      new THREE.PlaneGeometry(LANE_WIDTH * LANE_COUNT, 200),
+      new THREE.MeshStandardMaterial({ color: "#f3e9f7", roughness: 0.95 }),
+    );
+    road.rotation.x = -Math.PI / 2;
+    road.position.set(0, 0, -70);
+    scene.add(road);
+
+    const dividerMat = new THREE.MeshStandardMaterial({ color: "#c9b8d6" });
+    for (const x of [-LANE_WIDTH / 2, LANE_WIDTH / 2]) {
+      const divider = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.02, 200), dividerMat);
+      divider.position.set(x, 0.015, -70);
+      scene.add(divider);
+    }
+
+    // Décor recyclé le long de la route.
+    const decor: { mesh: THREE.Object3D; baseZ: number }[] = [];
+    const decorCount = 14;
+    for (let i = 0; i < decorCount; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const mesh = i % 3 === 0 ? buildBookStack() : buildCactus();
+      const z = -4 - (i / decorCount) * 90;
+      mesh.position.set(side * (LANE_WIDTH * 1.9 + Math.random() * 1.2), 0, z);
+      scene.add(mesh);
+      decor.push({ mesh, baseZ: z });
+    }
+
+    const player = buildPlayer();
+    player.position.set(LANE_X[laneRef.current], 0, PLAYER_Z);
+    scene.add(player);
+
+    const coinMat = new THREE.MeshStandardMaterial({ color: "#f5c445", roughness: 0.3, metalness: 0.4 });
+    const obstacleMat = new THREE.MeshStandardMaterial({ color: "#e0566f", roughness: 0.5 });
+
+    const makeItemMesh = (kind: ItemKind): THREE.Object3D => {
+      if (kind === "coin") {
+        const mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.14, 20), coinMat);
+        mesh.rotation.x = Math.PI / 2;
+        return mesh;
+      }
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.9, 0.7), obstacleMat);
+      return mesh;
+    };
+
+    const spawnItem = () => {
+      const id = nextIdRef.current++;
+      const isCoin = Math.random() < 0.65;
+      const laneIndex = Math.floor(Math.random() * LANE_COUNT) as 0 | 1 | 2;
+      const mesh = makeItemMesh(isCoin ? "coin" : "obstacle");
+      mesh.position.set(LANE_X[laneIndex], isCoin ? 0.85 : 0.45, SPAWN_Z);
+      scene.add(mesh);
+      itemsRef.current.push({
+        id,
+        kind: isCoin ? "coin" : "obstacle",
+        lane: laneIndex,
+        z: SPAWN_Z,
+        resolved: false,
+        mesh,
+      });
+    };
 
     let last = performance.now();
+    let bobPhase = 0;
+    let leanTarget = 0;
 
     const loop = (time: number) => {
       const dt = Math.min(48, time - last);
@@ -238,21 +391,15 @@ export default function GamePracticePage() {
         speed = GATE_WAIT_SPEED;
         gateTimeLeftRef.current -= dt;
         setGateProgress(Math.max(0, gateTimeLeftRef.current / GATE_COUNTDOWN_MS));
-        if (gateTimeLeftRef.current <= 0) resolveGate();
+        if (gateTimeLeftRef.current <= 0) resolveGate(scene, camera, container);
       } else if (runModeRef.current === "gate-boost") {
         speed = BOOST_SPEED;
         boostTimeLeftRef.current -= dt;
-        if (boostTimeLeftRef.current <= 0) {
-          runModeRef.current = "run";
-          setRunMode("run");
-        }
+        if (boostTimeLeftRef.current <= 0) runModeRef.current = "run";
       } else {
         nextGateInRef.current -= dt;
         if (nextGateInRef.current <= 0) beginGateWait();
       }
-
-      bgOffsetRef.current = (bgOffsetRef.current + dt * speed * 3) % 200;
-      setBgTick(bgOffsetRef.current);
 
       if (runModeRef.current === "run") {
         spawnTimerRef.current += dt;
@@ -262,42 +409,88 @@ export default function GamePracticePage() {
         }
       }
 
-      setItems((prev) => {
-        const updated: RunnerItem[] = [];
-        for (const item of prev) {
-          const newY = item.y + dt * speed;
-          let resolved = item.resolved;
+      const distance = dt * speed;
 
-          if (!resolved && newY >= PLAYER_ROW) {
-            resolved = true;
-            if (item.lane === laneRef.current) {
-              if (item.kind === "coin") {
-                scoreRef.current += 5;
-                setScore(scoreRef.current);
-                spawnPopup(item.lane, "+5", "text-[#38bdf8]");
-              } else {
-                livesRef.current -= 1;
-                setLives(livesRef.current);
-                spawnPopup(item.lane, "-1 vie", "text-red-400");
-                triggerHitFlash();
-                if (livesRef.current <= 0) {
-                  requestAnimationFrame(() => endGame());
-                }
-              }
+      // Décor.
+      for (const d of decor) {
+        d.mesh.position.z += distance;
+        if (d.mesh.position.z > 6) d.mesh.position.z -= decorCount * 6.4;
+      }
+
+      // Objets (pièces / obstacles).
+      const remaining: RunnerItem[] = [];
+      for (const item of itemsRef.current) {
+        item.z += distance;
+        item.mesh.position.z = item.z;
+        if (item.kind === "coin") item.mesh.rotation.z += dt * 0.006;
+
+        if (!item.resolved && item.z >= PLAYER_Z) {
+          item.resolved = true;
+          if (item.lane === laneRef.current) {
+            if (item.kind === "coin") {
+              scoreRef.current += 5;
+              setScore(scoreRef.current);
+              spawnPopup(item.lane, "+5", "#38bdf8", scene, camera, container);
+            } else {
+              livesRef.current -= 1;
+              setLives(livesRef.current);
+              spawnPopup(item.lane, "-1 vie", "#f87171", scene, camera, container);
+              triggerHitFlash();
+              if (livesRef.current <= 0) requestAnimationFrame(() => endGame());
             }
           }
-
-          if (newY < 120) updated.push({ ...item, y: newY, resolved });
         }
-        return updated;
-      });
 
+        if (item.z > DESPAWN_Z) {
+          scene.remove(item.mesh);
+          (item.mesh as THREE.Mesh).geometry?.dispose();
+          continue;
+        }
+        remaining.push(item);
+      }
+      itemsRef.current = remaining;
+
+      // Personnage : suit la voie, rebondit, s'incline dans les virages.
+      const targetX = LANE_X[laneRef.current];
+      leanTarget = (targetX - player.position.x) * -0.25;
+      player.position.x += (targetX - player.position.x) * Math.min(1, dt * 0.012);
+      player.rotation.z += (leanTarget - player.rotation.z) * Math.min(1, dt * 0.01);
+      bobPhase += dt * (runModeRef.current === "gate-wait" ? 0.004 : 0.012);
+      const body = player.getObjectByName("body");
+      if (body) body.position.y = 0.58 + Math.sin(bobPhase) * 0.06;
+
+      // Caméra : suit doucement le joueur.
+      camera.position.x += (player.position.x * 0.6 - camera.position.x) * Math.min(1, dt * 0.006);
+      camera.lookAt(player.position.x * 0.4, 1.1, -10);
+
+      renderer.render(scene, camera);
       rafRef.current = requestAnimationFrame(loop);
     };
 
     rafRef.current = requestAnimationFrame(loop);
+
+    const handleResize = () => {
+      if (!container) return;
+      camera.aspect = container.clientWidth / container.clientHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(container.clientWidth, container.clientHeight);
+    };
+    window.addEventListener("resize", handleResize);
+
     return () => {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      window.removeEventListener("resize", handleResize);
+      scene.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.geometry?.dispose();
+          if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+          else obj.material?.dispose();
+        }
+      });
+      renderer.dispose();
+      if (renderer.domElement.parentElement === container) {
+        container.removeChild(renderer.domElement);
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, endGame]);
@@ -439,17 +632,6 @@ export default function GamePracticePage() {
     </div>
   );
 
-  void bgTick;
-  const laneCenter = (l: number) => (l + 0.5) * (100 / LANE_COUNT);
-  // Effet de profondeur simple : les objets grossissent et les voies
-  // convergent légèrement vers le haut, pour simuler une perspective.
-  const depthScale = (y: number) => 0.45 + Math.max(0, Math.min(1, y / 100)) * 0.85;
-  const converge = (x: number, y: number) => {
-    const t = Math.max(0, Math.min(1, y / 100));
-    const narrow = (1 - t) * 18; // jusqu'à 18% de resserrement vers l'horizon
-    return 50 + (x - 50) * (1 - narrow / 100);
-  };
-
   let content: React.ReactNode;
 
   if (phase === "intro") {
@@ -515,8 +697,8 @@ export default function GamePracticePage() {
   } else {
     // phase === "playing"
     content = (
-      <div className="flex h-full w-full max-w-md flex-col items-center">
-        <div className="mb-3 flex w-full items-center justify-between px-1">
+      <div className="flex h-full w-full flex-col items-center">
+        <div className="mb-3 flex w-full max-w-xl items-center justify-between px-1">
           <Link href="/app/revision" className="text-sm font-medium text-[#8b97b0] transition-colors hover:text-[#e7ecf5]">
             ← Quitter
           </Link>
@@ -527,44 +709,11 @@ export default function GamePracticePage() {
           </span>
         </div>
 
-        <div
-          className={`relative w-full flex-1 overflow-hidden rounded-xl border transition-colors duration-150 ${
-            hitFlash ? "border-red-500" : "border-[#232d45]"
-          }`}
-          style={{
-            background: "linear-gradient(to bottom, #0a0e1a 0%, #0f1630 55%, #16203f 100%)",
-          }}
-        >
-          {hitFlash && <div className="pointer-events-none absolute inset-0 z-30 bg-red-500/20" />}
+        <div className="relative w-full max-w-xl flex-1 overflow-hidden rounded-xl">
+          <div ref={mountRef} className="absolute inset-0" />
 
-          {/* Lignes de vitesse défilantes (parallax). */}
-          <div
-            className="pointer-events-none absolute inset-0 opacity-30"
-            style={{
-              backgroundImage:
-                "repeating-linear-gradient(to bottom, transparent 0px, transparent 26px, rgba(56,189,248,0.25) 27px, transparent 28px)",
-              backgroundPositionY: `${bgOffsetRef.current}px`,
-            }}
-          />
+          {hitFlash && <div className="pointer-events-none absolute inset-0 z-30 bg-red-500/25" />}
 
-          {/* Route en trapèze (perspective). */}
-          <div
-            className="absolute inset-x-0 bottom-0 top-0"
-            style={{
-              clipPath: "polygon(18% 0%, 82% 0%, 100% 100%, 0% 100%)",
-              background: "linear-gradient(to bottom, #111a33 0%, #18213f 100%)",
-            }}
-          >
-            {[1, 2].map((i) => (
-              <div
-                key={i}
-                className="absolute top-0 bottom-0 w-px bg-[#2a3654]/70"
-                style={{ left: `${(i * 100) / 3}%` }}
-              />
-            ))}
-          </div>
-
-          {/* Bannière de portail. */}
           {activeGate && (
             <div className="absolute inset-x-0 top-0 z-20 bg-[#0b1120]/95 px-4 pt-3 pb-2 shadow-lg">
               <div className="mb-2 h-1 w-full overflow-hidden rounded-full bg-[#232d45]">
@@ -583,7 +732,7 @@ export default function GamePracticePage() {
                     className={`rounded-md border px-2 py-1.5 transition-colors ${
                       lane === i
                         ? "border-[#2563eb] bg-[#2563eb]/25 text-[#e7ecf5]"
-                        : "border-[#2a3552] text-[#8b97b0]"
+                        : "border-[#2a3552] bg-[#0b1120]/80 text-[#8b97b0]"
                     }`}
                   >
                     {opt}
@@ -593,52 +742,15 @@ export default function GamePracticePage() {
             </div>
           )}
 
-          {items.map((item) => {
-            const scale = depthScale(item.y);
-            return (
-              <div
-                key={item.id}
-                className="absolute flex items-center justify-center"
-                style={{
-                  left: `${converge(laneCenter(item.lane), item.y)}%`,
-                  top: `${item.y}%`,
-                  transform: `translate(-50%, -50%) scale(${scale})`,
-                  fontSize: "2rem",
-                }}
-              >
-                {item.kind === "coin" ? (
-                  <span className="inline-block animate-[spin_1.1s_linear_infinite]">🪙</span>
-                ) : (
-                  <span>🚧</span>
-                )}
-              </div>
-            );
-          })}
-
           {popups.map((p) => (
             <span
               key={p.id}
-              className={`popup-float pointer-events-none absolute -translate-x-1/2 text-lg font-bold ${p.color}`}
-              style={{
-                left: `${converge(laneCenter(p.lane), p.y)}%`,
-                top: `${p.y}%`,
-              }}
+              className="popup-float pointer-events-none absolute -translate-x-1/2 text-xl font-extrabold drop-shadow-[0_2px_2px_rgba(0,0,0,0.5)]"
+              style={{ left: p.x, top: p.y, color: p.color }}
             >
               {p.text}
             </span>
           ))}
-
-          {/* Personnage. */}
-          <div
-            className="runner-bob absolute flex items-center justify-center text-5xl transition-[left] duration-150 ease-out"
-            style={{
-              left: `${converge(laneCenter(lane), PLAYER_ROW)}%`,
-              top: `${PLAYER_ROW}%`,
-              transform: "translate(-50%, -50%)",
-            }}
-          >
-            🏃
-          </div>
         </div>
 
         <div className="mt-4 flex items-center gap-6 pb-2">
