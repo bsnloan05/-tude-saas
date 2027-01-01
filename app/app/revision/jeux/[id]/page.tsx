@@ -51,7 +51,6 @@ const RUN_SPEED = 0.013; // unités/ms en vitesse de croisière
 const GATE_WAIT_SPEED = 0.0018;
 const BOOST_SPEED = 0.021;
 const BOOST_MS = 900;
-const GATE_COUNTDOWN_MS = 7000;
 const SPAWN_MS = 900;
 const GATE_INTERVAL_MIN_MS = 6000;
 const GATE_INTERVAL_MAX_MS = 9500;
@@ -218,7 +217,6 @@ export default function GamePracticePage() {
   const scoreRef = useRef(0);
   const spawnTimerRef = useRef(0);
   const runModeRef = useRef<RunMode>("run");
-  const gateTimeLeftRef = useRef(0);
   const boostTimeLeftRef = useRef(0);
   const nextGateInRef = useRef(3500);
   const activeGateRef = useRef<RunnerGate | null>(null);
@@ -319,7 +317,6 @@ export default function GamePracticePage() {
     activeGateRef.current = gate;
     setActiveGate(gate);
     runModeRef.current = "gate-wait";
-    gateTimeLeftRef.current = GATE_COUNTDOWN_MS;
     setGateProgress(1);
 
     doorsRef.current.forEach((d) => {
@@ -463,9 +460,10 @@ export default function GamePracticePage() {
       let speed = RUN_SPEED;
       if (runModeRef.current === "gate-wait") {
         speed = GATE_WAIT_SPEED;
-        gateTimeLeftRef.current -= dt;
-        setGateProgress(Math.max(0, gateTimeLeftRef.current / GATE_COUNTDOWN_MS));
-        if (gateTimeLeftRef.current <= 0) resolveGate(scene, camera, container);
+        // La résolution se fait plus bas, au moment où la porte franchit
+        // réellement le joueur (pas sur un minuteur indépendant) : on ne
+        // veut jamais perdre/gagner le point avant d'avoir vraiment
+        // dépassé la porte choisie.
       } else if (runModeRef.current === "gate-boost") {
         speed = BOOST_SPEED;
         boostTimeLeftRef.current -= dt;
@@ -492,13 +490,24 @@ export default function GamePracticePage() {
       }
 
       // Portes du portail en cours : avancent avec le joueur, se colorent
-      // pour indiquer la voie actuellement choisie, disparaissent une fois
-      // qu'on les a traversées.
+      // pour indiquer la voie actuellement choisie. La résolution (point
+      // gagné/perdu) se déclenche ici, au moment exact où la porte franchit
+      // le joueur — jamais avant, même si le choix final est déjà fait.
+      if (doorsRef.current.length > 0) {
+        setGateProgress(
+          Math.max(0, Math.min(1, (PLAYER_Z - doorsRef.current[0].z) / (PLAYER_Z - GATE_Z))),
+        );
+      }
       const remainingDoors: typeof doorsRef.current = [];
       for (const d of doorsRef.current) {
         d.z += distance;
         d.handle.group.position.z = d.z;
         d.handle.pillarMat.color.set(d.lane === laneRef.current ? "#38bdf8" : "#8b7cc9");
+
+        if (runModeRef.current === "gate-wait" && d.z >= PLAYER_Z) {
+          resolveGate(scene, camera, container);
+        }
+
         if (d.z > DESPAWN_Z) {
           scene.remove(d.handle.group);
           continue;
