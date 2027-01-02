@@ -100,6 +100,92 @@ function buildBookStack(): THREE.Group {
   return group;
 }
 
+// Obstacles thématiques ("fournitures scolaires") : chacun est un groupe
+// dont l'origine est au sol (comme buildCactus/buildBookStack), pour varier
+// l'allure du jeu sans jamais y mettre de texte (illisible à cette vitesse).
+function buildRulerObstacle(): THREE.Group {
+  const group = new THREE.Group();
+  const bodyMat = new THREE.MeshStandardMaterial({ color: "#f2c94c", roughness: 0.55 });
+  const body = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.16, 0.5), bodyMat);
+  body.position.y = 0.42;
+  group.add(body);
+  const tickMat = new THREE.MeshStandardMaterial({ color: "#2b2b2b", roughness: 0.4 });
+  const tickCount = 9;
+  for (let i = 0; i < tickCount; i++) {
+    const tall = i % 2 === 0;
+    const tick = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.01, tall ? 0.34 : 0.2), tickMat);
+    tick.position.set(-0.85 + (i / (tickCount - 1)) * 1.7, 0.505, tall ? 0 : 0.07);
+    group.add(tick);
+  }
+  return group;
+}
+
+function buildPencilObstacle(): THREE.Group {
+  const group = new THREE.Group();
+  const woodMat = new THREE.MeshStandardMaterial({ color: "#f4b942", roughness: 0.5 });
+  const tipMat = new THREE.MeshStandardMaterial({ color: "#e8c89a", roughness: 0.6 });
+  const leadMat = new THREE.MeshStandardMaterial({ color: "#2b2b2b", roughness: 0.3 });
+  const eraserMat = new THREE.MeshStandardMaterial({ color: "#ef8b9f", roughness: 0.6 });
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 1.3, 10), woodMat);
+  shaft.rotation.z = Math.PI / 2;
+  shaft.position.y = 0.4;
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.34, 10), tipMat);
+  tip.rotation.z = -Math.PI / 2;
+  tip.position.set(0.82, 0.4, 0);
+  const lead = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.1, 8), leadMat);
+  lead.rotation.z = -Math.PI / 2;
+  lead.position.set(0.98, 0.4, 0);
+  const eraser = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.16, 10), eraserMat);
+  eraser.rotation.z = Math.PI / 2;
+  eraser.position.set(-0.73, 0.4, 0);
+  group.add(shaft, tip, lead, eraser);
+  return group;
+}
+
+function buildCampfireObstacle(): THREE.Group {
+  const group = new THREE.Group();
+  const logMat = new THREE.MeshStandardMaterial({ color: "#6b4226", roughness: 0.8 });
+  const logGeo = new THREE.CylinderGeometry(0.12, 0.12, 1.1, 8);
+  const log1 = new THREE.Mesh(logGeo, logMat);
+  log1.rotation.set(0, 0.5, Math.PI / 2);
+  log1.position.y = 0.14;
+  const log2 = new THREE.Mesh(logGeo, logMat);
+  log2.rotation.set(0, -0.5, Math.PI / 2);
+  log2.position.y = 0.14;
+  const flameMat = new THREE.MeshStandardMaterial({
+    color: "#ff7a29",
+    emissive: "#ff5c1a",
+    emissiveIntensity: 0.9,
+    roughness: 0.4,
+  });
+  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.6, 10), flameMat);
+  flame.position.y = 0.5;
+  const flameTipMat = new THREE.MeshStandardMaterial({
+    color: "#ffd24c",
+    emissive: "#ffb83d",
+    emissiveIntensity: 1,
+  });
+  const flameTip = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.34, 10), flameTipMat);
+  flameTip.position.y = 0.66;
+  group.add(log1, log2, flame, flameTip);
+  return group;
+}
+
+// Dispose géométries (toujours) + matériaux (seulement pour les obstacles :
+// leurs matériaux sont créés un par un à chaque instance, contrairement aux
+// pièces qui partagent coinMat, qu'il ne faut surtout pas dispose ici).
+function disposeObject3D(obj: THREE.Object3D, disposeMaterial: boolean) {
+  obj.traverse((child) => {
+    if (child instanceof THREE.Mesh) {
+      child.geometry?.dispose();
+      if (disposeMaterial) {
+        if (Array.isArray(child.material)) child.material.forEach((m) => m.dispose());
+        else child.material?.dispose();
+      }
+    }
+  });
+}
+
 function buildPlayer(): THREE.Group {
   const group = new THREE.Group();
   const bodyMat = new THREE.MeshStandardMaterial({ color: "#ff8a3d", roughness: 0.55 });
@@ -420,7 +506,7 @@ export default function GamePracticePage() {
     scene.add(player);
 
     const coinMat = new THREE.MeshStandardMaterial({ color: "#f5c445", roughness: 0.3, metalness: 0.4 });
-    const obstacleMat = new THREE.MeshStandardMaterial({ color: "#e0566f", roughness: 0.5 });
+    const obstacleBuilders = [buildRulerObstacle, buildPencilObstacle, buildCampfireObstacle];
 
     const makeItemMesh = (kind: ItemKind): THREE.Object3D => {
       if (kind === "coin") {
@@ -428,8 +514,8 @@ export default function GamePracticePage() {
         mesh.rotation.x = Math.PI / 2;
         return mesh;
       }
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.9, 0.7), obstacleMat);
-      return mesh;
+      const builder = obstacleBuilders[Math.floor(Math.random() * obstacleBuilders.length)];
+      return builder();
     };
 
     const spawnItem = () => {
@@ -437,7 +523,7 @@ export default function GamePracticePage() {
       const isCoin = Math.random() < 0.65;
       const laneIndex = Math.floor(Math.random() * LANE_COUNT) as 0 | 1 | 2;
       const mesh = makeItemMesh(isCoin ? "coin" : "obstacle");
-      mesh.position.set(LANE_X[laneIndex], isCoin ? 0.85 : 0.45, SPAWN_Z);
+      mesh.position.set(LANE_X[laneIndex], isCoin ? 0.85 : 0, SPAWN_Z);
       scene.add(mesh);
       itemsRef.current.push({
         id,
@@ -542,7 +628,7 @@ export default function GamePracticePage() {
 
         if (item.z > DESPAWN_Z) {
           scene.remove(item.mesh);
-          (item.mesh as THREE.Mesh).geometry?.dispose();
+          disposeObject3D(item.mesh, item.kind === "obstacle");
           continue;
         }
         remaining.push(item);
