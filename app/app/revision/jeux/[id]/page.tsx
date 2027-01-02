@@ -70,12 +70,79 @@ function shuffle<T>(arr: T[]): T[] {
   return copy;
 }
 
+// Rendu "dessin animé" (façon Subway Surfer) : ombrage à paliers + contour
+// noir sur chaque forme, à la place du plastique PBR réaliste d'origine.
+let toonGradient: THREE.DataTexture | null = null;
+function getToonGradient(): THREE.DataTexture {
+  if (!toonGradient) {
+    const data = new Uint8Array([70, 150, 210, 255]);
+    toonGradient = new THREE.DataTexture(data, data.length, 1, THREE.RedFormat);
+    toonGradient.needsUpdate = true;
+    toonGradient.minFilter = THREE.NearestFilter;
+    toonGradient.magFilter = THREE.NearestFilter;
+  }
+  return toonGradient;
+}
+
+function toonMat(color: string, extra: Partial<THREE.MeshToonMaterialParameters> = {}): THREE.MeshToonMaterial {
+  return new THREE.MeshToonMaterial({ color, gradientMap: getToonGradient(), ...extra });
+}
+
+// Technique de la "coque inversée" : une copie agrandie de chaque maillage,
+// rendue face arrière et en noir plat, donne l'impression d'un contour
+// dessiné à la main tout autour de la forme.
+function addOutline(root: THREE.Object3D, color = "#161a2c", thickness = 0.07) {
+  const outlineMat = new THREE.MeshBasicMaterial({ color, side: THREE.BackSide });
+  const targets: THREE.Mesh[] = [];
+  root.traverse((child) => {
+    if (child instanceof THREE.Mesh) targets.push(child);
+  });
+  for (const mesh of targets) {
+    const outline = new THREE.Mesh(mesh.geometry, outlineMat);
+    outline.scale.setScalar(1 + thickness);
+    outline.userData.outlineMesh = true;
+    mesh.add(outline);
+  }
+}
+
+// Ciel en dégradé avec quelques nuages peints, à la place du bleu uni
+// d'origine : donne tout de suite un décor plus vivant.
+function makeSkyTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext("2d")!;
+  const gradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
+  gradient.addColorStop(0, "#4fa8ef");
+  gradient.addColorStop(0.55, "#bfe6fb");
+  gradient.addColorStop(1, "#f2f9fd");
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = "rgba(255,255,255,0.9)";
+  const puffs: [number, number, number][] = [
+    [0.18, 0.22, 42],
+    [0.3, 0.26, 32],
+    [0.4, 0.2, 30],
+    [0.68, 0.16, 36],
+    [0.8, 0.22, 26],
+    [0.88, 0.18, 22],
+  ];
+  for (const [xr, yr, r] of puffs) {
+    ctx.beginPath();
+    ctx.arc(xr * canvas.width, yr * canvas.height, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.needsUpdate = true;
+  return texture;
+}
+
 // Décor (cactus / piles de livres) de chaque côté de la route, purement
 // visuel : recyclé en boucle, jamais lié à la logique de jeu.
 function buildCactus(): THREE.Group {
   const group = new THREE.Group();
-  const trunkMat = new THREE.MeshStandardMaterial({ color: "#3fae5c", roughness: 0.7 });
-  const potMat = new THREE.MeshStandardMaterial({ color: "#c6672f", roughness: 0.8 });
+  const trunkMat = toonMat("#3fae5c");
+  const potMat = toonMat("#c6672f");
   const trunk = new THREE.Mesh(new THREE.CapsuleGeometry(0.28, 0.9, 4, 8), trunkMat);
   trunk.position.y = 0.95;
   const armGeo = new THREE.CapsuleGeometry(0.16, 0.45, 4, 8);
@@ -88,6 +155,7 @@ function buildCactus(): THREE.Group {
   const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.3, 0.4, 10), potMat);
   pot.position.y = 0.2;
   group.add(trunk, armL, armR, pot);
+  addOutline(group);
   return group;
 }
 
@@ -96,12 +164,13 @@ function buildBookStack(): THREE.Group {
   const colors = ["#e0566f", "#f2b33d", "#4f8fe0"];
   let y = 0.08;
   for (let i = 0; i < 3; i++) {
-    const mat = new THREE.MeshStandardMaterial({ color: colors[i % colors.length], roughness: 0.6 });
+    const mat = toonMat(colors[i % colors.length]);
     const book = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.16, 0.65), mat);
     book.position.set((Math.random() - 0.5) * 0.06, y, (Math.random() - 0.5) * 0.06);
     group.add(book);
     y += 0.17;
   }
+  addOutline(group);
   return group;
 }
 
@@ -110,11 +179,11 @@ function buildBookStack(): THREE.Group {
 // l'allure du jeu sans jamais y mettre de texte (illisible à cette vitesse).
 function buildRulerObstacle(): THREE.Group {
   const group = new THREE.Group();
-  const bodyMat = new THREE.MeshStandardMaterial({ color: "#f2c94c", roughness: 0.55 });
+  const bodyMat = toonMat("#f2c94c");
   const body = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.16, 0.5), bodyMat);
   body.position.y = 0.42;
   group.add(body);
-  const tickMat = new THREE.MeshStandardMaterial({ color: "#2b2b2b", roughness: 0.4 });
+  const tickMat = toonMat("#2b2b2b");
   const tickCount = 9;
   for (let i = 0; i < tickCount; i++) {
     const tall = i % 2 === 0;
@@ -122,15 +191,16 @@ function buildRulerObstacle(): THREE.Group {
     tick.position.set(-0.85 + (i / (tickCount - 1)) * 1.7, 0.505, tall ? 0 : 0.07);
     group.add(tick);
   }
+  addOutline(group);
   return group;
 }
 
 function buildPencilObstacle(): THREE.Group {
   const group = new THREE.Group();
-  const woodMat = new THREE.MeshStandardMaterial({ color: "#f4b942", roughness: 0.5 });
-  const tipMat = new THREE.MeshStandardMaterial({ color: "#e8c89a", roughness: 0.6 });
-  const leadMat = new THREE.MeshStandardMaterial({ color: "#2b2b2b", roughness: 0.3 });
-  const eraserMat = new THREE.MeshStandardMaterial({ color: "#ef8b9f", roughness: 0.6 });
+  const woodMat = toonMat("#f4b942");
+  const tipMat = toonMat("#e8c89a");
+  const leadMat = toonMat("#2b2b2b");
+  const eraserMat = toonMat("#ef8b9f");
   const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 1.3, 10), woodMat);
   shaft.rotation.z = Math.PI / 2;
   shaft.position.y = 0.4;
@@ -144,12 +214,13 @@ function buildPencilObstacle(): THREE.Group {
   eraser.rotation.z = Math.PI / 2;
   eraser.position.set(-0.73, 0.4, 0);
   group.add(shaft, tip, lead, eraser);
+  addOutline(group);
   return group;
 }
 
 function buildCampfireObstacle(): THREE.Group {
   const group = new THREE.Group();
-  const logMat = new THREE.MeshStandardMaterial({ color: "#6b4226", roughness: 0.8 });
+  const logMat = toonMat("#6b4226");
   const logGeo = new THREE.CylinderGeometry(0.12, 0.12, 1.1, 8);
   const log1 = new THREE.Mesh(logGeo, logMat);
   log1.rotation.set(0, 0.5, Math.PI / 2);
@@ -157,22 +228,16 @@ function buildCampfireObstacle(): THREE.Group {
   const log2 = new THREE.Mesh(logGeo, logMat);
   log2.rotation.set(0, -0.5, Math.PI / 2);
   log2.position.y = 0.14;
-  const flameMat = new THREE.MeshStandardMaterial({
-    color: "#ff7a29",
-    emissive: "#ff5c1a",
-    emissiveIntensity: 0.9,
-    roughness: 0.4,
-  });
+  // Flammes en matériau "plein" (non éclairé) : ça les garde lumineuses et
+  // saturées, comme un autocollant, plutôt que ternies par l'ombrage toon.
+  const flameMat = new THREE.MeshBasicMaterial({ color: "#ff7a29" });
   const flame = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.6, 10), flameMat);
   flame.position.y = 0.5;
-  const flameTipMat = new THREE.MeshStandardMaterial({
-    color: "#ffd24c",
-    emissive: "#ffb83d",
-    emissiveIntensity: 1,
-  });
+  const flameTipMat = new THREE.MeshBasicMaterial({ color: "#ffd24c" });
   const flameTip = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.34, 10), flameTipMat);
   flameTip.position.y = 0.66;
   group.add(log1, log2, flame, flameTip);
+  addOutline(group);
   return group;
 }
 
@@ -181,40 +246,39 @@ function buildCampfireObstacle(): THREE.Group {
 function buildBannerObstacle(): THREE.Group {
   const group = new THREE.Group();
   const halfWidth = LANE_WIDTH * 0.42;
-  const poleMat = new THREE.MeshStandardMaterial({ color: "#8b7cc9", roughness: 0.5 });
+  const poleMat = toonMat("#8b7cc9");
   const poleGeo = new THREE.CylinderGeometry(0.06, 0.06, 1.0, 8);
   const left = new THREE.Mesh(poleGeo, poleMat);
   left.position.set(-halfWidth, 0.5, 0);
   const right = new THREE.Mesh(poleGeo, poleMat);
   right.position.set(halfWidth, 0.5, 0);
-  const ropeMat = new THREE.MeshStandardMaterial({ color: "#5c4f86", roughness: 0.6 });
+  const ropeMat = toonMat("#5c4f86");
   const rope = new THREE.Mesh(new THREE.BoxGeometry(halfWidth * 2 + 0.1, 0.05, 0.05), ropeMat);
   rope.position.y = 0.95;
   group.add(left, right, rope);
   const pennantColors = ["#e0566f", "#f2b33d", "#4f8fe0", "#38bdf8", "#34d399"];
   const pennantCount = 7;
   for (let i = 0; i < pennantCount; i++) {
-    const mat = new THREE.MeshStandardMaterial({
-      color: pennantColors[i % pennantColors.length],
-      roughness: 0.6,
-      side: THREE.DoubleSide,
-    });
+    const mat = toonMat(pennantColors[i % pennantColors.length], { side: THREE.DoubleSide });
     const pennant = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.26, 3), mat);
     pennant.rotation.x = Math.PI;
     pennant.position.set(-halfWidth + 0.15 + (i / (pennantCount - 1)) * (halfWidth * 2 - 0.3), 0.78, 0);
     group.add(pennant);
   }
+  addOutline(group);
   return group;
 }
 
-// Dispose géométries (toujours) + matériaux (seulement pour les obstacles :
-// leurs matériaux sont créés un par un à chaque instance, contrairement aux
-// pièces qui partagent coinMat, qu'il ne faut surtout pas dispose ici).
+// Dispose géométries (toujours) + matériaux : seulement pour les obstacles
+// (leurs matériaux sont créés un par un à chaque instance, contrairement
+// aux pièces qui partagent coinMat, qu'il ne faut surtout pas dispose ici) —
+// sauf les contours ajoutés par addOutline, toujours uniques à l'instance
+// et donc toujours sûrs (et nécessaires) à libérer.
 function disposeObject3D(obj: THREE.Object3D, disposeMaterial: boolean) {
   obj.traverse((child) => {
     if (child instanceof THREE.Mesh) {
       child.geometry?.dispose();
-      if (disposeMaterial) {
+      if (disposeMaterial || child.userData.outlineMesh) {
         if (Array.isArray(child.material)) child.material.forEach((m) => m.dispose());
         else child.material?.dispose();
       }
@@ -224,30 +288,30 @@ function disposeObject3D(obj: THREE.Object3D, disposeMaterial: boolean) {
 
 function buildPlayer(): THREE.Group {
   const group = new THREE.Group();
-  const bodyMat = new THREE.MeshStandardMaterial({ color: "#ff8a3d", roughness: 0.55 });
+  const bodyMat = toonMat("#ff8a3d");
   const body = new THREE.Mesh(new THREE.SphereGeometry(0.55, 24, 20), bodyMat);
   body.scale.set(1, 0.92, 1.08);
   body.position.y = 0.58;
   body.name = "body";
-  const earMat = new THREE.MeshStandardMaterial({ color: "#ff8a3d", roughness: 0.55 });
   const earGeo = new THREE.SphereGeometry(0.16, 12, 10);
-  const earL = new THREE.Mesh(earGeo, earMat);
+  const earL = new THREE.Mesh(earGeo, bodyMat);
   earL.position.set(-0.32, 1.05, 0.05);
-  const earR = new THREE.Mesh(earGeo, earMat);
+  const earR = new THREE.Mesh(earGeo, bodyMat);
   earR.position.set(0.32, 1.05, 0.05);
   const eyeWhiteGeo = new THREE.SphereGeometry(0.13, 12, 10);
-  const eyeWhiteMat = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.3 });
+  const eyeWhiteMat = toonMat("#ffffff");
   const eyeL = new THREE.Mesh(eyeWhiteGeo, eyeWhiteMat);
   eyeL.position.set(-0.2, 0.68, 0.48);
   const eyeR = new THREE.Mesh(eyeWhiteGeo, eyeWhiteMat);
   eyeR.position.set(0.2, 0.68, 0.48);
   const pupilGeo = new THREE.SphereGeometry(0.06, 10, 8);
-  const pupilMat = new THREE.MeshStandardMaterial({ color: "#1a1a2e" });
+  const pupilMat = new THREE.MeshBasicMaterial({ color: "#1a1a2e" });
   const pupilL = new THREE.Mesh(pupilGeo, pupilMat);
   pupilL.position.set(-0.2, 0.68, 0.58);
   const pupilR = new THREE.Mesh(pupilGeo, pupilMat);
   pupilR.position.set(0.2, 0.68, 0.58);
   group.add(body, earL, earR, eyeL, eyeR, pupilL, pupilR);
+  addOutline(group, "#161a2c", 0.05);
   return group;
 }
 
@@ -290,12 +354,12 @@ function makeTextTexture(text: string): THREE.CanvasTexture {
 
 interface DoorHandle {
   group: THREE.Group;
-  pillarMat: THREE.MeshStandardMaterial;
+  pillarMat: THREE.MeshToonMaterial;
 }
 
 function buildDoor(text: string): DoorHandle {
   const group = new THREE.Group();
-  const pillarMat = new THREE.MeshStandardMaterial({ color: "#8b7cc9", roughness: 0.55 });
+  const pillarMat = toonMat("#8b7cc9");
   const halfWidth = LANE_WIDTH * 0.42;
   const pillarGeo = new THREE.BoxGeometry(0.2, 2.5, 0.2);
   const left = new THREE.Mesh(pillarGeo, pillarMat);
@@ -304,11 +368,13 @@ function buildDoor(text: string): DoorHandle {
   right.position.set(halfWidth, 1.25, 0);
   const beam = new THREE.Mesh(new THREE.BoxGeometry(halfWidth * 2 + 0.2, 0.22, 0.22), pillarMat);
   beam.position.set(0, 2.5, 0);
+  group.add(left, right, beam);
+  addOutline(group);
   const plateTexture = makeTextTexture(text);
   const plateMat = new THREE.MeshBasicMaterial({ map: plateTexture });
   const plate = new THREE.Mesh(new THREE.PlaneGeometry(halfWidth * 1.85, (halfWidth * 1.85 * 192) / 512), plateMat);
   plate.position.set(0, 2.05, 0.12);
-  group.add(left, right, beam, plate);
+  group.add(plate);
   return { group, pillarMat };
 }
 
@@ -501,8 +567,8 @@ export default function GamePracticePage() {
     const container = mountRef.current;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color("#cfe6fb");
-    scene.fog = new THREE.Fog("#cfe6fb", 18, 40);
+    scene.background = makeSkyTexture();
+    scene.fog = new THREE.Fog("#bfe6fb", 20, 42);
 
     const camera = new THREE.PerspectiveCamera(58, container.clientWidth / container.clientHeight, 0.1, 100);
     camera.position.set(0, 4.3, 6.6);
@@ -513,29 +579,23 @@ export default function GamePracticePage() {
     renderer.setSize(container.clientWidth, container.clientHeight);
     container.appendChild(renderer.domElement);
 
-    scene.add(new THREE.HemisphereLight("#ffffff", "#e8c28a", 0.9));
-    const sun = new THREE.DirectionalLight("#ffffff", 0.9);
+    scene.add(new THREE.HemisphereLight("#ffffff", "#e8c28a", 1.1));
+    const sun = new THREE.DirectionalLight("#fff4e0", 1.1);
     sun.position.set(3, 6, 4);
     scene.add(sun);
 
     // Sol (sable) + route (3 voies).
-    const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(40, 200),
-      new THREE.MeshStandardMaterial({ color: "#e8c28a", roughness: 1 }),
-    );
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(40, 200), toonMat("#e8c28a"));
     ground.rotation.x = -Math.PI / 2;
     ground.position.set(0, -0.01, -70);
     scene.add(ground);
 
-    const road = new THREE.Mesh(
-      new THREE.PlaneGeometry(LANE_WIDTH * LANE_COUNT, 200),
-      new THREE.MeshStandardMaterial({ color: "#f3e9f7", roughness: 0.95 }),
-    );
+    const road = new THREE.Mesh(new THREE.PlaneGeometry(LANE_WIDTH * LANE_COUNT, 200), toonMat("#f3e9f7"));
     road.rotation.x = -Math.PI / 2;
     road.position.set(0, 0, -70);
     scene.add(road);
 
-    const dividerMat = new THREE.MeshStandardMaterial({ color: "#c9b8d6" });
+    const dividerMat = toonMat("#8b7cc9");
     for (const x of [-LANE_WIDTH / 2, LANE_WIDTH / 2]) {
       const divider = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.02, 200), dividerMat);
       divider.position.set(x, 0.015, -70);
@@ -558,7 +618,7 @@ export default function GamePracticePage() {
     player.position.set(LANE_X[laneRef.current], 0, PLAYER_Z);
     scene.add(player);
 
-    const coinMat = new THREE.MeshStandardMaterial({ color: "#f5c445", roughness: 0.3, metalness: 0.4 });
+    const coinMat = toonMat("#f5c445");
     // "low" : obstacle au sol, à sauter. "high" : en hauteur, à esquiver en s'abaissant.
     const obstacleDefs: { build: () => THREE.Group; clearance: Clearance }[] = [
       { build: buildRulerObstacle, clearance: "low" },
@@ -576,6 +636,7 @@ export default function GamePracticePage() {
       if (isCoin) {
         mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.14, 20), coinMat);
         mesh.rotation.x = Math.PI / 2;
+        addOutline(mesh, "#161a2c", 0.12);
       } else {
         const def = obstacleDefs[Math.floor(Math.random() * obstacleDefs.length)];
         mesh = def.build();
