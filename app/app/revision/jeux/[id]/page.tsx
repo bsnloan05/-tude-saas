@@ -21,6 +21,7 @@ interface GameData {
 type Phase = "intro" | "playing" | "regenerating" | "gameover";
 type RunMode = "run" | "gate-wait" | "gate-boost";
 type ItemKind = "coin" | "obstacle";
+type Clearance = "low" | "high";
 
 interface RunnerItem {
   id: number;
@@ -29,6 +30,7 @@ interface RunnerItem {
   z: number;
   resolved: boolean;
   mesh: THREE.Object3D;
+  clearance?: Clearance;
 }
 
 interface Popup {
@@ -55,6 +57,9 @@ const SPAWN_MS = 900;
 const GATE_INTERVAL_MIN_MS = 6000;
 const GATE_INTERVAL_MAX_MS = 9500;
 const CHUNK_DELAY_MS = 60000;
+const JUMP_DURATION_MS = 650;
+const JUMP_HEIGHT = 1.3;
+const DUCK_SCALE_Y = 0.45;
 
 function shuffle<T>(arr: T[]): T[] {
   const copy = [...arr];
@@ -168,6 +173,37 @@ function buildCampfireObstacle(): THREE.Group {
   const flameTip = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.34, 10), flameTipMat);
   flameTip.position.y = 0.66;
   group.add(log1, log2, flame, flameTip);
+  return group;
+}
+
+// Guirlande de fanions tendue en hauteur : seul obstacle à esquiver en
+// s'abaissant plutôt qu'en sautant (les autres sont tous au sol).
+function buildBannerObstacle(): THREE.Group {
+  const group = new THREE.Group();
+  const halfWidth = LANE_WIDTH * 0.42;
+  const poleMat = new THREE.MeshStandardMaterial({ color: "#8b7cc9", roughness: 0.5 });
+  const poleGeo = new THREE.CylinderGeometry(0.06, 0.06, 1.0, 8);
+  const left = new THREE.Mesh(poleGeo, poleMat);
+  left.position.set(-halfWidth, 0.5, 0);
+  const right = new THREE.Mesh(poleGeo, poleMat);
+  right.position.set(halfWidth, 0.5, 0);
+  const ropeMat = new THREE.MeshStandardMaterial({ color: "#5c4f86", roughness: 0.6 });
+  const rope = new THREE.Mesh(new THREE.BoxGeometry(halfWidth * 2 + 0.1, 0.05, 0.05), ropeMat);
+  rope.position.y = 0.95;
+  group.add(left, right, rope);
+  const pennantColors = ["#e0566f", "#f2b33d", "#4f8fe0", "#38bdf8", "#34d399"];
+  const pennantCount = 7;
+  for (let i = 0; i < pennantCount; i++) {
+    const mat = new THREE.MeshStandardMaterial({
+      color: pennantColors[i % pennantColors.length],
+      roughness: 0.6,
+      side: THREE.DoubleSide,
+    });
+    const pennant = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.26, 3), mat);
+    pennant.rotation.x = Math.PI;
+    pennant.position.set(-halfWidth + 0.15 + (i / (pennantCount - 1)) * (halfWidth * 2 - 0.3), 0.78, 0);
+    group.add(pennant);
+  }
   return group;
 }
 
@@ -309,6 +345,9 @@ export default function GamePracticePage() {
   const itemsRef = useRef<RunnerItem[]>([]);
   const doorsRef = useRef<{ lane: 0 | 1 | 2; handle: DoorHandle; z: number }[]>([]);
   const rafRef = useRef<number | null>(null);
+  const isJumpingRef = useRef(false);
+  const jumpTRef = useRef(0);
+  const isDuckingRef = useRef(false);
 
   const fetchGame = useCallback(() => {
     const supabase = createClient();
@@ -394,6 +433,9 @@ export default function GamePracticePage() {
     nextGateInRef.current = 3500;
     itemsRef.current = [];
     doorsRef.current = [];
+    isJumpingRef.current = false;
+    jumpTRef.current = 0;
+    isDuckingRef.current = false;
     setPhase("playing");
   };
 
@@ -404,6 +446,17 @@ export default function GamePracticePage() {
     setActiveGate(gate);
     runModeRef.current = "gate-wait";
     setGateProgress(1);
+
+    // Les obstacles encore en vol sont retirés : on ne veut jamais qu'un
+    // obstacle se retrouve superposé aux portes du portail.
+    itemsRef.current = itemsRef.current.filter((item) => {
+      if (item.kind === "obstacle" && !item.resolved) {
+        scene.remove(item.mesh);
+        disposeObject3D(item.mesh, true);
+        return false;
+      }
+      return true;
+    });
 
     doorsRef.current.forEach((d) => {
       scene.remove(d.handle.group);
@@ -506,23 +559,28 @@ export default function GamePracticePage() {
     scene.add(player);
 
     const coinMat = new THREE.MeshStandardMaterial({ color: "#f5c445", roughness: 0.3, metalness: 0.4 });
-    const obstacleBuilders = [buildRulerObstacle, buildPencilObstacle, buildCampfireObstacle];
-
-    const makeItemMesh = (kind: ItemKind): THREE.Object3D => {
-      if (kind === "coin") {
-        const mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.14, 20), coinMat);
-        mesh.rotation.x = Math.PI / 2;
-        return mesh;
-      }
-      const builder = obstacleBuilders[Math.floor(Math.random() * obstacleBuilders.length)];
-      return builder();
-    };
+    // "low" : obstacle au sol, à sauter. "high" : en hauteur, à esquiver en s'abaissant.
+    const obstacleDefs: { build: () => THREE.Group; clearance: Clearance }[] = [
+      { build: buildRulerObstacle, clearance: "low" },
+      { build: buildPencilObstacle, clearance: "low" },
+      { build: buildCampfireObstacle, clearance: "low" },
+      { build: buildBannerObstacle, clearance: "high" },
+    ];
 
     const spawnItem = () => {
       const id = nextIdRef.current++;
       const isCoin = Math.random() < 0.65;
       const laneIndex = Math.floor(Math.random() * LANE_COUNT) as 0 | 1 | 2;
-      const mesh = makeItemMesh(isCoin ? "coin" : "obstacle");
+      let mesh: THREE.Object3D;
+      let clearance: Clearance | undefined;
+      if (isCoin) {
+        mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.14, 20), coinMat);
+        mesh.rotation.x = Math.PI / 2;
+      } else {
+        const def = obstacleDefs[Math.floor(Math.random() * obstacleDefs.length)];
+        mesh = def.build();
+        clearance = def.clearance;
+      }
       mesh.position.set(LANE_X[laneIndex], isCoin ? 0.85 : 0, SPAWN_Z);
       scene.add(mesh);
       itemsRef.current.push({
@@ -532,6 +590,7 @@ export default function GamePracticePage() {
         z: SPAWN_Z,
         resolved: false,
         mesh,
+        clearance,
       });
     };
 
@@ -617,11 +676,16 @@ export default function GamePracticePage() {
               setScore(scoreRef.current);
               spawnPopup(item.lane, "+5", "#38bdf8", scene, camera, container);
             } else {
-              livesRef.current -= 1;
-              setLives(livesRef.current);
-              spawnPopup(item.lane, "-1 vie", "#f87171", scene, camera, container);
-              triggerHitFlash();
-              if (livesRef.current <= 0) requestAnimationFrame(() => endGame());
+              const avoided =
+                (item.clearance === "low" && isJumpingRef.current) ||
+                (item.clearance === "high" && isDuckingRef.current);
+              if (!avoided) {
+                livesRef.current -= 1;
+                setLives(livesRef.current);
+                spawnPopup(item.lane, "-1 vie", "#f87171", scene, camera, container);
+                triggerHitFlash();
+                if (livesRef.current <= 0) requestAnimationFrame(() => endGame());
+              }
             }
           }
         }
@@ -643,6 +707,20 @@ export default function GamePracticePage() {
       bobPhase += dt * (runModeRef.current === "gate-wait" ? 0.004 : 0.012);
       const body = player.getObjectByName("body");
       if (body) body.position.y = 0.58 + Math.sin(bobPhase) * 0.06;
+
+      // Saut (arc temporel) et abaissement (mise à l'échelle verticale,
+      // pieds ancrés au sol car le groupe a son origine à y=0).
+      if (isJumpingRef.current) {
+        jumpTRef.current += dt;
+        if (jumpTRef.current >= JUMP_DURATION_MS) {
+          isJumpingRef.current = false;
+          jumpTRef.current = 0;
+          player.position.y = 0;
+        } else {
+          player.position.y = Math.sin((jumpTRef.current / JUMP_DURATION_MS) * Math.PI) * JUMP_HEIGHT;
+        }
+      }
+      player.scale.y += ((isDuckingRef.current ? DUCK_SCALE_Y : 1) - player.scale.y) * Math.min(1, dt * 0.02);
 
       // Caméra : suit doucement le joueur.
       camera.position.x += (player.position.x * 0.6 - camera.position.x) * Math.min(1, dt * 0.006);
@@ -690,10 +768,26 @@ export default function GamePracticePage() {
       } else if (e.key === "ArrowRight" || e.key === "d") {
         laneRef.current = Math.min(2, laneRef.current + 1) as 0 | 1 | 2;
         setLane(laneRef.current);
+      } else if (e.key === "ArrowUp" || e.key === "w" || e.key === " ") {
+        e.preventDefault();
+        if (!isJumpingRef.current && !isDuckingRef.current) {
+          isJumpingRef.current = true;
+          jumpTRef.current = 0;
+        }
+      } else if (e.key === "ArrowDown" || e.key === "s") {
+        e.preventDefault();
+        if (!isJumpingRef.current) isDuckingRef.current = true;
       }
     };
+    const handleKeyUp = (e: KeyboardEvent) => {
+      if (e.key === "ArrowDown" || e.key === "s") isDuckingRef.current = false;
+    };
     window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
+    window.addEventListener("keyup", handleKeyUp);
+    return () => {
+      window.removeEventListener("keydown", handleKey);
+      window.removeEventListener("keyup", handleKeyUp);
+    };
   }, [phase]);
 
   const continueWithNewGame = async () => {
@@ -870,7 +964,7 @@ export default function GamePracticePage() {
           <p className="mb-8 text-base text-[#8b97b0]">
             Cours dans la bonne voie, ramasse les pièces, évite les obstacles. À chaque portail, ça
             ralentit : lis la question, place-toi dans la bonne voie avant que ça reparte. ← → (ou
-            A/D) pour changer de voie.
+            A/D) pour changer de voie, ↑ (ou espace) pour sauter, ↓ (ou S) pour t&apos;abaisser.
           </p>
           {game.bestScore !== null && (
             <p className="mb-8 text-sm text-[#6b7690]">Meilleur score : {game.bestScore}</p>
