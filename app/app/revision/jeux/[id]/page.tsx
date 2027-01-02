@@ -105,6 +105,18 @@ function addOutline(root: THREE.Object3D, color = "#161a2c", thickness = 0.07) {
   }
 }
 
+// Active les ombres portées sur chaque maillage "réel" d'un objet (jamais
+// sur les coques de contour, qui sont légèrement agrandies et donneraient
+// une ombre floue/décalée).
+function enableShadows(root: THREE.Object3D, cast = true, receive = false) {
+  root.traverse((child) => {
+    if (child instanceof THREE.Mesh && !child.userData.outlineMesh) {
+      child.castShadow = cast;
+      child.receiveShadow = receive;
+    }
+  });
+}
+
 // Ciel étoilé avec quelques planètes et une lune peintes, à la place du
 // bleu uni d'origine : ancre tout de suite le décor dans l'espace.
 function makeSkyTexture(): THREE.CanvasTexture {
@@ -148,6 +160,43 @@ function makeSkyTexture(): THREE.CanvasTexture {
   ctx.fill();
 
   const texture = new THREE.CanvasTexture(canvas);
+  texture.needsUpdate = true;
+  return texture;
+}
+
+// Texture de sol (régolithe + petits cratères), répétée en tuile : un plan
+// de couleur unie a l'air vide et plat une fois au sol, même ombragé.
+function makeGroundTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "#8b90a3";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  for (let i = 0; i < 40; i++) {
+    ctx.fillStyle = Math.random() < 0.5 ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.06)";
+    const r = 8 + Math.random() * 22;
+    ctx.beginPath();
+    ctx.arc(Math.random() * canvas.width, Math.random() * canvas.height, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  for (let i = 0; i < 14; i++) {
+    const x = Math.random() * canvas.width;
+    const y = Math.random() * canvas.height;
+    const r = 4 + Math.random() * 10;
+    ctx.fillStyle = "rgba(0,0,0,0.14)";
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "rgba(255,255,255,0.09)";
+    ctx.beginPath();
+    ctx.arc(x - r * 0.25, y - r * 0.25, r * 0.55, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(8, 40);
   texture.needsUpdate = true;
   return texture;
 }
@@ -363,13 +412,20 @@ function makeTextTexture(text: string): THREE.CanvasTexture {
   canvas.width = 512;
   canvas.height = 192;
   const ctx = canvas.getContext("2d")!;
+  const r = 28;
+  const pad = 6;
   ctx.fillStyle = "#151a2e";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.beginPath();
+  ctx.roundRect(pad, pad, canvas.width - pad * 2, canvas.height - pad * 2, r);
+  ctx.fill();
+  ctx.lineWidth = 6;
+  ctx.strokeStyle = "#38bdf8";
+  ctx.stroke();
   ctx.fillStyle = "#ffffff";
   ctx.font = "bold 46px system-ui, sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  const lines = wrapLines(ctx, text, canvas.width - 50).slice(0, 2);
+  const lines = wrapLines(ctx, text, canvas.width - 70).slice(0, 2);
   const lineHeight = 54;
   const startY = canvas.height / 2 - ((lines.length - 1) * lineHeight) / 2;
   lines.forEach((line, i) => ctx.fillText(line, canvas.width / 2, startY + i * lineHeight));
@@ -396,6 +452,7 @@ function buildDoor(text: string): DoorHandle {
   beam.position.set(0, 2.5, 0);
   group.add(left, right, beam);
   addOutline(group);
+  enableShadows(group);
   const plateTexture = makeTextTexture(text);
   const plateMat = new THREE.MeshBasicMaterial({ map: plateTexture });
   const plate = new THREE.Mesh(new THREE.PlaneGeometry(halfWidth * 1.85, (halfWidth * 1.85 * 192) / 512), plateMat);
@@ -603,22 +660,39 @@ export default function GamePracticePage() {
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(container.clientWidth, container.clientHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(renderer.domElement);
 
     scene.add(new THREE.HemisphereLight("#ffffff", "#505a78", 1.1));
     const sun = new THREE.DirectionalLight("#fdf6ff", 1.1);
     sun.position.set(3, 6, 4);
-    scene.add(sun);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.camera.left = -12;
+    sun.shadow.camera.right = 12;
+    sun.shadow.camera.top = 26;
+    sun.shadow.camera.bottom = -10;
+    sun.shadow.camera.near = 1;
+    sun.shadow.camera.far = 30;
+    sun.shadow.bias = -0.002;
+    sun.target.position.set(0, 0, -8);
+    scene.add(sun, sun.target);
 
-    // Sol (surface lunaire) + route (3 voies).
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(40, 200), toonMat("#8b90a3"));
+    // Sol (surface lunaire, texture de cratères) + route (3 voies).
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(40, 200),
+      toonMat("#ffffff", { map: makeGroundTexture() }),
+    );
     ground.rotation.x = -Math.PI / 2;
     ground.position.set(0, -0.01, -70);
+    ground.receiveShadow = true;
     scene.add(ground);
 
     const road = new THREE.Mesh(new THREE.PlaneGeometry(LANE_WIDTH * LANE_COUNT, 200), toonMat("#dfe3ee"));
     road.rotation.x = -Math.PI / 2;
     road.position.set(0, 0, -70);
+    road.receiveShadow = true;
     scene.add(road);
 
     const dividerMat = toonMat("#8b7cc9");
@@ -636,12 +710,14 @@ export default function GamePracticePage() {
       const mesh = i % 3 === 0 ? buildBookStack() : buildPlanetDecor();
       const z = -4 - (i / decorCount) * 90;
       mesh.position.set(side * (LANE_WIDTH * 1.9 + Math.random() * 1.2), 0, z);
+      enableShadows(mesh);
       scene.add(mesh);
       decor.push({ mesh, baseZ: z });
     }
 
     const player = buildPlayer();
     player.position.set(LANE_X[laneRef.current], 0, PLAYER_Z);
+    enableShadows(player);
     scene.add(player);
 
     const coinMat = toonMat("#f5c445");
@@ -669,6 +745,7 @@ export default function GamePracticePage() {
         clearance = def.clearance;
       }
       mesh.position.set(LANE_X[laneIndex], isCoin ? 0.85 : 0, SPAWN_Z);
+      enableShadows(mesh);
       scene.add(mesh);
       itemsRef.current.push({
         id,
@@ -1000,30 +1077,35 @@ export default function GamePracticePage() {
 
         {hitFlash && <div className="pointer-events-none absolute inset-0 z-30 bg-red-500/25" />}
 
-        <div className="absolute inset-x-0 top-0 z-10 flex items-center justify-between px-5 pt-4">
-          <Link href="/app/revision" className="text-sm font-medium text-white/80 drop-shadow transition-colors hover:text-white">
+        <div className="absolute inset-x-0 top-0 z-10 flex items-center justify-between px-4 pt-4">
+          <Link
+            href="/app/revision"
+            className="rounded-full bg-black/35 px-3 py-1.5 text-sm font-medium text-white/90 backdrop-blur-sm transition-colors hover:bg-black/45 hover:text-white"
+          >
             ← Quitter
           </Link>
-          <span className="text-3xl font-extrabold text-white drop-shadow-[0_2px_3px_rgba(0,0,0,0.5)]">
+          <span className="rounded-full bg-black/35 px-4 py-1.5 text-2xl font-extrabold text-white backdrop-blur-sm">
             {score}
           </span>
-          <span className="text-xl drop-shadow">
+          <span className="rounded-full bg-black/35 px-3 py-1.5 text-lg backdrop-blur-sm">
             {"❤️".repeat(Math.max(0, lives))}
             {"🖤".repeat(Math.max(0, 3 - lives))}
           </span>
         </div>
 
         {activeGate && (
-          <div className="absolute inset-x-0 top-0 z-20 bg-[#0b1120]/95 px-4 pt-14 pb-3 shadow-lg">
-            <div className="mb-2 h-1 w-full overflow-hidden rounded-full bg-[#232d45]">
-              <div
-                className="h-full rounded-full bg-[#38bdf8] transition-[width] duration-100"
-                style={{ width: `${gateProgress * 100}%` }}
-              />
+          <div className="absolute inset-x-0 top-16 z-20 flex justify-center px-4">
+            <div className="w-full max-w-md rounded-2xl bg-[#0b1120]/90 px-5 py-4 shadow-xl ring-1 ring-white/10 backdrop-blur-sm">
+              <div className="mb-3 h-1.5 w-full overflow-hidden rounded-full bg-[#232d45]">
+                <div
+                  className="h-full rounded-full bg-[#38bdf8] transition-[width] duration-100"
+                  style={{ width: `${gateProgress * 100}%` }}
+                />
+              </div>
+              <p className="text-center text-base font-semibold text-[#e7ecf5]">
+                {activeGate.question}
+              </p>
             </div>
-            <p className="text-center text-base font-semibold text-[#e7ecf5]">
-              {activeGate.question}
-            </p>
           </div>
         )}
 
