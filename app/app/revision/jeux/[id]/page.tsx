@@ -105,56 +105,71 @@ function addOutline(root: THREE.Object3D, color = "#161a2c", thickness = 0.07) {
   }
 }
 
-// Ciel en dégradé avec quelques nuages peints, à la place du bleu uni
-// d'origine : donne tout de suite un décor plus vivant.
+// Ciel étoilé avec quelques planètes et une lune peintes, à la place du
+// bleu uni d'origine : ancre tout de suite le décor dans l'espace.
 function makeSkyTexture(): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
   canvas.width = 512;
   canvas.height = 512;
   const ctx = canvas.getContext("2d")!;
   const gradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
-  gradient.addColorStop(0, "#4fa8ef");
-  gradient.addColorStop(0.55, "#bfe6fb");
-  gradient.addColorStop(1, "#f2f9fd");
+  gradient.addColorStop(0, "#0b1033");
+  gradient.addColorStop(0.5, "#1c2a63");
+  gradient.addColorStop(0.82, "#3c5aa0");
+  gradient.addColorStop(1, "#8fb3d9");
   ctx.fillStyle = gradient;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
+
   ctx.fillStyle = "rgba(255,255,255,0.9)";
-  const puffs: [number, number, number][] = [
-    [0.18, 0.22, 42],
-    [0.3, 0.26, 32],
-    [0.4, 0.2, 30],
-    [0.68, 0.16, 36],
-    [0.8, 0.22, 26],
-    [0.88, 0.18, 22],
-  ];
-  for (const [xr, yr, r] of puffs) {
+  for (let i = 0; i < 90; i++) {
+    const x = Math.random() * canvas.width;
+    const y = Math.random() * canvas.height * 0.75;
+    const r = Math.random() < 0.85 ? 1.1 : 2.2;
     ctx.beginPath();
-    ctx.arc(xr * canvas.width, yr * canvas.height, r, 0, Math.PI * 2);
+    ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fill();
   }
+
+  const planetX = canvas.width * 0.78;
+  const planetY = canvas.height * 0.2;
+  ctx.strokeStyle = "rgba(235,210,160,0.85)";
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.ellipse(planetX, planetY, 50, 15, -0.3, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = "#e0a85c";
+  ctx.beginPath();
+  ctx.arc(planetX, planetY, 24, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = "#cbd3e6";
+  ctx.beginPath();
+  ctx.arc(canvas.width * 0.16, canvas.height * 0.16, 16, 0, Math.PI * 2);
+  ctx.fill();
+
   const texture = new THREE.CanvasTexture(canvas);
   texture.needsUpdate = true;
   return texture;
 }
 
-// Décor (cactus / piles de livres) de chaque côté de la route, purement
-// visuel : recyclé en boucle, jamais lié à la logique de jeu.
-function buildCactus(): THREE.Group {
+// Décor (petites planètes à anneau / piles de livres flottantes) de chaque
+// côté de la route : mélange espace + scolarité, recyclé en boucle, jamais
+// lié à la logique de jeu.
+function buildPlanetDecor(): THREE.Group {
   const group = new THREE.Group();
-  const trunkMat = toonMat("#3fae5c");
-  const potMat = toonMat("#c6672f");
-  const trunk = new THREE.Mesh(new THREE.CapsuleGeometry(0.28, 0.9, 4, 8), trunkMat);
-  trunk.position.y = 0.95;
-  const armGeo = new THREE.CapsuleGeometry(0.16, 0.45, 4, 8);
-  const armL = new THREE.Mesh(armGeo, trunkMat);
-  armL.position.set(-0.32, 1.05, 0);
-  armL.rotation.z = Math.PI / 5;
-  const armR = new THREE.Mesh(armGeo, trunkMat);
-  armR.position.set(0.32, 1.2, 0);
-  armR.rotation.z = -Math.PI / 5;
-  const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.3, 0.4, 10), potMat);
-  pot.position.y = 0.2;
-  group.add(trunk, armL, armR, pot);
+  const colors = ["#e0566f", "#4f8fe0", "#f2b33d", "#34d399"];
+  const color = colors[Math.floor(Math.random() * colors.length)];
+  const standMat = toonMat("#6b6f85");
+  const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.08, 0.85, 8), standMat);
+  stand.position.y = 0.42;
+  const planetMat = toonMat(color);
+  const planet = new THREE.Mesh(new THREE.SphereGeometry(0.42, 16, 12), planetMat);
+  planet.position.y = 0.9;
+  const ringMat = toonMat("#e8e3f5", { side: THREE.DoubleSide });
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.05, 8, 24), ringMat);
+  ring.rotation.x = Math.PI / 2.6;
+  ring.position.y = 0.9;
+  group.add(stand, planet, ring);
   addOutline(group);
   return group;
 }
@@ -175,7 +190,7 @@ function buildBookStack(): THREE.Group {
 }
 
 // Obstacles thématiques ("fournitures scolaires") : chacun est un groupe
-// dont l'origine est au sol (comme buildCactus/buildBookStack), pour varier
+// dont l'origine est au sol (comme buildPlanetDecor/buildBookStack), pour varier
 // l'allure du jeu sans jamais y mettre de texte (illisible à cette vitesse).
 function buildRulerObstacle(): THREE.Group {
   const group = new THREE.Group();
@@ -218,26 +233,18 @@ function buildPencilObstacle(): THREE.Group {
   return group;
 }
 
-function buildCampfireObstacle(): THREE.Group {
+function buildMeteorObstacle(): THREE.Group {
   const group = new THREE.Group();
-  const logMat = toonMat("#6b4226");
-  const logGeo = new THREE.CylinderGeometry(0.12, 0.12, 1.1, 8);
-  const log1 = new THREE.Mesh(logGeo, logMat);
-  log1.rotation.set(0, 0.5, Math.PI / 2);
-  log1.position.y = 0.14;
-  const log2 = new THREE.Mesh(logGeo, logMat);
-  log2.rotation.set(0, -0.5, Math.PI / 2);
-  log2.position.y = 0.14;
-  // Flammes en matériau "plein" (non éclairé) : ça les garde lumineuses et
-  // saturées, comme un autocollant, plutôt que ternies par l'ombrage toon.
-  const flameMat = new THREE.MeshBasicMaterial({ color: "#ff7a29" });
-  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.6, 10), flameMat);
-  flame.position.y = 0.5;
-  const flameTipMat = new THREE.MeshBasicMaterial({ color: "#ffd24c" });
-  const flameTip = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.34, 10), flameTipMat);
-  flameTip.position.y = 0.66;
-  group.add(log1, log2, flame, flameTip);
-  addOutline(group);
+  const rockMat = toonMat("#6b6f7d");
+  const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.42, 0), rockMat);
+  core.position.y = 0.42;
+  core.rotation.set(0.4, 0.3, 0.1);
+  const bump1 = new THREE.Mesh(new THREE.IcosahedronGeometry(0.18, 0), rockMat);
+  bump1.position.set(0.28, 0.55, 0.12);
+  const bump2 = new THREE.Mesh(new THREE.IcosahedronGeometry(0.14, 0), rockMat);
+  bump2.position.set(-0.22, 0.3, -0.18);
+  group.add(core, bump1, bump2);
+  addOutline(group, "#161a2c", 0.09);
   return group;
 }
 
@@ -288,29 +295,48 @@ function disposeObject3D(obj: THREE.Object3D, disposeMaterial: boolean) {
 
 function buildPlayer(): THREE.Group {
   const group = new THREE.Group();
-  const bodyMat = toonMat("#ff8a3d");
-  const body = new THREE.Mesh(new THREE.SphereGeometry(0.55, 24, 20), bodyMat);
-  body.scale.set(1, 0.92, 1.08);
-  body.position.y = 0.58;
+
+  // Combinaison (le rebond de course s'applique à cette sphère, nommée
+  // "body" pour rester compatible avec l'animation du personnage).
+  const suitMat = toonMat("#eef2f6");
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.5, 20, 16), suitMat);
+  body.scale.set(1, 1, 1.05);
+  body.position.y = 0.52;
   body.name = "body";
-  const earGeo = new THREE.SphereGeometry(0.16, 12, 10);
-  const earL = new THREE.Mesh(earGeo, bodyMat);
-  earL.position.set(-0.32, 1.05, 0.05);
-  const earR = new THREE.Mesh(earGeo, bodyMat);
-  earR.position.set(0.32, 1.05, 0.05);
-  const eyeWhiteGeo = new THREE.SphereGeometry(0.13, 12, 10);
-  const eyeWhiteMat = toonMat("#ffffff");
-  const eyeL = new THREE.Mesh(eyeWhiteGeo, eyeWhiteMat);
-  eyeL.position.set(-0.2, 0.68, 0.48);
-  const eyeR = new THREE.Mesh(eyeWhiteGeo, eyeWhiteMat);
-  eyeR.position.set(0.2, 0.68, 0.48);
-  const pupilGeo = new THREE.SphereGeometry(0.06, 10, 8);
-  const pupilMat = new THREE.MeshBasicMaterial({ color: "#1a1a2e" });
-  const pupilL = new THREE.Mesh(pupilGeo, pupilMat);
-  pupilL.position.set(-0.2, 0.68, 0.58);
-  const pupilR = new THREE.Mesh(pupilGeo, pupilMat);
-  pupilR.position.set(0.2, 0.68, 0.58);
-  group.add(body, earL, earR, eyeL, eyeR, pupilL, pupilR);
+
+  // Sac à dos propulseur, côté caméra (le joueur est vu de dos).
+  const packMat = toonMat("#9aa4b2");
+  const pack = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.5, 0.22), packMat);
+  pack.position.set(0, 0.55, 0.32);
+  const thrusterMat = toonMat("#5c6b7a");
+  const thrusterGeo = new THREE.CylinderGeometry(0.07, 0.07, 0.18, 8);
+  const thrusterL = new THREE.Mesh(thrusterGeo, thrusterMat);
+  thrusterL.position.set(-0.12, 0.3, 0.34);
+  const thrusterR = new THREE.Mesh(thrusterGeo, thrusterMat);
+  thrusterR.position.set(0.12, 0.3, 0.34);
+
+  // Casque + visière.
+  const helmetMat = toonMat("#f4fbff");
+  const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.4, 20, 16), helmetMat);
+  helmet.position.y = 1.02;
+  const visorMat = toonMat("#1c3a6b");
+  const visor = new THREE.Mesh(new THREE.SphereGeometry(0.26, 16, 12), visorMat);
+  visor.scale.set(1, 0.85, 0.35);
+  visor.position.set(0, 1.02, 0.34);
+  const highlightMat = new THREE.MeshBasicMaterial({ color: "#eaf6ff" });
+  const highlight = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), highlightMat);
+  highlight.scale.set(1.6, 0.6, 0.3);
+  highlight.rotation.z = 0.5;
+  highlight.position.set(-0.1, 1.1, 0.42);
+
+  // Antenne.
+  const antennaMat = toonMat("#c5ccd8");
+  const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.22, 6), antennaMat);
+  antenna.position.set(0.18, 1.42, -0.1);
+  const antennaTip = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), toonMat("#e0566f"));
+  antennaTip.position.set(0.18, 1.54, -0.1);
+
+  group.add(body, pack, thrusterL, thrusterR, helmet, visor, highlight, antenna, antennaTip);
   addOutline(group, "#161a2c", 0.05);
   return group;
 }
@@ -568,7 +594,7 @@ export default function GamePracticePage() {
 
     const scene = new THREE.Scene();
     scene.background = makeSkyTexture();
-    scene.fog = new THREE.Fog("#bfe6fb", 20, 42);
+    scene.fog = new THREE.Fog("#6f8fc2", 20, 42);
 
     const camera = new THREE.PerspectiveCamera(58, container.clientWidth / container.clientHeight, 0.1, 100);
     camera.position.set(0, 4.3, 6.6);
@@ -579,18 +605,18 @@ export default function GamePracticePage() {
     renderer.setSize(container.clientWidth, container.clientHeight);
     container.appendChild(renderer.domElement);
 
-    scene.add(new THREE.HemisphereLight("#ffffff", "#e8c28a", 1.1));
-    const sun = new THREE.DirectionalLight("#fff4e0", 1.1);
+    scene.add(new THREE.HemisphereLight("#ffffff", "#505a78", 1.1));
+    const sun = new THREE.DirectionalLight("#fdf6ff", 1.1);
     sun.position.set(3, 6, 4);
     scene.add(sun);
 
-    // Sol (sable) + route (3 voies).
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(40, 200), toonMat("#e8c28a"));
+    // Sol (surface lunaire) + route (3 voies).
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(40, 200), toonMat("#8b90a3"));
     ground.rotation.x = -Math.PI / 2;
     ground.position.set(0, -0.01, -70);
     scene.add(ground);
 
-    const road = new THREE.Mesh(new THREE.PlaneGeometry(LANE_WIDTH * LANE_COUNT, 200), toonMat("#f3e9f7"));
+    const road = new THREE.Mesh(new THREE.PlaneGeometry(LANE_WIDTH * LANE_COUNT, 200), toonMat("#dfe3ee"));
     road.rotation.x = -Math.PI / 2;
     road.position.set(0, 0, -70);
     scene.add(road);
@@ -607,7 +633,7 @@ export default function GamePracticePage() {
     const decorCount = 14;
     for (let i = 0; i < decorCount; i++) {
       const side = i % 2 === 0 ? -1 : 1;
-      const mesh = i % 3 === 0 ? buildBookStack() : buildCactus();
+      const mesh = i % 3 === 0 ? buildBookStack() : buildPlanetDecor();
       const z = -4 - (i / decorCount) * 90;
       mesh.position.set(side * (LANE_WIDTH * 1.9 + Math.random() * 1.2), 0, z);
       scene.add(mesh);
@@ -623,7 +649,7 @@ export default function GamePracticePage() {
     const obstacleDefs: { build: () => THREE.Group; clearance: Clearance }[] = [
       { build: buildRulerObstacle, clearance: "low" },
       { build: buildPencilObstacle, clearance: "low" },
-      { build: buildCampfireObstacle, clearance: "low" },
+      { build: buildMeteorObstacle, clearance: "low" },
       { build: buildBannerObstacle, clearance: "high" },
     ];
 
